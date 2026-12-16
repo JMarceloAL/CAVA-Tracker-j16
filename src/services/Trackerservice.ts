@@ -6,6 +6,7 @@ import {
 import { TrackerCommands } from './Trackercommands';
 
 import { parseTrackerReply } from './Trackerparse';
+import { debugLog } from '../utils/debugLog';
 
 type ParsedTrackerReply = ReturnType<typeof parseTrackerReply>;
 
@@ -33,7 +34,11 @@ type TrackerServiceOptions = {
  * Por isso a resposta é associada ao número de origem do rastreador.
  */
 export class TrackerService {
+    // Só dígitos: usado para reconhecer as respostas do rastreador.
     private trackerPhoneNumber: string;
+
+    // Número para o envio, com "+" quando salvo em formato internacional.
+    private sendToNumber: string;
 
     private timeoutMs: number;
 
@@ -56,6 +61,13 @@ export class TrackerService {
         }
 
         this.trackerPhoneNumber = normalizedPhone;
+
+        // O cadastro salva em E.164 (+5561999999999). Sem o "+", a
+        // operadora pode ler o 55 como DDD e mandar para outro número.
+        this.sendToNumber = trackerPhoneNumber.trim().startsWith('+')
+            ? `+${normalizedPhone}`
+            : normalizedPhone;
+
         this.timeoutMs = timeoutMs;
 
         this.unsubscribe = listenForIncomingSms(
@@ -82,20 +94,20 @@ export class TrackerService {
             .replace(/\D/g, '')
             .slice(-9);
 
-        console.log(
+        debugLog(
             '📩 SMS recebido — de:',
             originatingAddress,
             '| esperado:',
             this.trackerPhoneNumber
         );
 
-        console.log(
+        debugLog(
             '📩 Corpo bruto:',
             JSON.stringify(body)
         );
 
         if (!from || from !== expected) {
-            console.log(
+            debugLog(
                 '⏭️ SMS ignorado — número não confere'
             );
 
@@ -103,7 +115,7 @@ export class TrackerService {
         }
 
         if (!body) {
-            console.log(
+            debugLog(
                 '⏭️ SMS ignorado — corpo vazio'
             );
 
@@ -112,7 +124,7 @@ export class TrackerService {
 
         const parsed = parseTrackerReply(body);
 
-        console.log(
+        debugLog(
             '🔍 Classificado como:',
             parsed.type,
             parsed
@@ -120,7 +132,7 @@ export class TrackerService {
 
         // Relatórios de entrega não são respostas do rastreador.
         if (parsed.type === 'deliveryReport') {
-            console.log(
+            debugLog(
                 '⏭️ Ignorado — é relatório de entrega'
             );
 
@@ -135,7 +147,7 @@ export class TrackerService {
         );
 
         if (pendingIndex === -1) {
-            console.log(
+            debugLog(
                 '⏭️ Nenhuma solicitação aguardando esse tipo de resposta.'
             );
 
@@ -192,7 +204,7 @@ export class TrackerService {
                 });
 
                 sendSmsToTracker(
-                    this.trackerPhoneNumber,
+                    this.sendToNumber,
                     commandString
                 ).catch(error => {
                     clearTimeout(timer);

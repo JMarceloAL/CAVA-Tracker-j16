@@ -98,7 +98,9 @@ export default function TrackerCard({
 
                     <View style={styles.metaRow}>
                         <MaterialIcons name="phone" size={12} color={isDark ? '#AFB9C7' : '#75806D'} />
-                        <Text style={[styles.phone, isDark && styles.darkPhone]}>{formatPhone(tracker.phone)}</Text>
+                        <Text style={[styles.phone, isDark && styles.darkPhone]}>
+                            {tracker.phone ? formatPhone(tracker.phone) : 'Sem número do chip'}
+                        </Text>
                     </View>
 
                     {/* Online / offline (o resto fica na aba "Status do aparelho") */}

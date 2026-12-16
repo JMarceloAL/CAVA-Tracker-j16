@@ -84,12 +84,18 @@ export class RealtimeSocket {
             return;
         }
 
+        const url = buildRealtimeSocketUrl(this.imei);
+
+        // API removida nas Configurações: tenta de novo mais tarde.
+        if (!url) {
+            this.scheduleReconnect();
+            return;
+        }
+
         let socket: WebSocket;
 
         try {
-            socket = new WebSocket(
-                buildRealtimeSocketUrl(this.imei)
-            );
+            socket = new WebSocket(url);
         } catch (error) {
             console.warn('[RealtimeSocket] Erro ao abrir:', error);
             this.scheduleReconnect();

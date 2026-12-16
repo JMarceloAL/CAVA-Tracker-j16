@@ -12,9 +12,11 @@ import {
     Text,
     Linking,
     Alert,
+    Animated,
 } from 'react-native';
 
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getTrackers } from '../../services/storage/trackerStorage';
+import type { TabScreenNavigation, TabScreenRoute } from '../../routes/types';
 
 import {
     useFocusEffect,
@@ -28,9 +30,13 @@ import TrackerMap, {
 
 import TrackerDropdown from '../../components/TrackerDropdown';
 
-import MapControls from '../../components/MapControls';
+import MapControls, { ExternalMapButton } from '../../components/MapControls';
+
+import { CONTROLS_BOTTOM } from '../../components/MapControls/styles';
 
 import RecenterButton from '../../components/RecenterButton';
+
+import TrackerInfoSheet from '../../components/TrackerInfoSheet';
 
 import {
     useRealTime,
@@ -58,6 +64,9 @@ import {
     checkRealtimeAvailability,
 } from '../../services/TrackerApiService';
 
+import { useApiConfig } from '../../services/storage/apiConfigStorage';
+import { alertApiNotConfigured } from '../../utils/apiRequired';
+
 import {
     isIgnoringBatteryOptimizations,
     requestIgnoreBatteryOptimizations,
@@ -71,37 +80,6 @@ import type {
 
 import { styles } from './styles';
 import { useTheme } from '../../contexts/ThemeContext';
-
-const STORAGE_KEY =
-    '@cavalleta:trackers';
-
-/** Velocidade do rastreador (km/h, como vem do servidor) arredondada. */
-function formatSpeedKmh(value: number | undefined) {
-    const speed = Number(value);
-
-    return Number.isFinite(speed) ? Math.max(0, Math.round(speed)) : 0;
-}
-
-/**
- * Distância da viagem para o painel do mapa: abaixo de 1 km em
- * metros ("230 m"), acima em km com vírgula ("1,25 km").
- */
-function formatTripDistance(valueKm: number): { value: string; unit: string } {
-    const km = Number.isFinite(valueKm) ? Math.max(0, valueKm) : 0;
-
-    const meters = Math.round(km * 1000);
-
-    if (meters < 1000) {
-        return { value: String(meters), unit: 'm' };
-    }
-
-    const decimals = km >= 100 ? 0 : km >= 10 ? 1 : 2;
-
-    return {
-        value: km.toFixed(decimals).replace('.', ','),
-        unit: 'km',
-    };
-}
 
 function isSameTracker(
     a: Tracker | null | undefined,
@@ -166,10 +144,15 @@ export default function MapScreen() {
     // ============================================================
 
     const route =
-        useRoute<any>();
+        useRoute<TabScreenRoute<'MapScreen'>>();
 
     const navigation =
-        useNavigation<any>();
+        useNavigation<TabScreenNavigation<'MapScreen'>>();
+
+    // Tempo Real e Vigilante dependem da API do servidor.
+    const {
+        configured: apiConfigured,
+    } = useApiConfig();
 
     // ============================================================
     // SERVIÇO SMS
@@ -187,6 +170,23 @@ export default function MapScreen() {
         useRef<TrackerMapHandle>(
             null
         );
+
+    // ============================================================
+    // BARRA DE INFORMAÇÕES (parte de baixo do mapa)
+    // ============================================================
+    //
+    // Altura visível da barra: os botões de baixo (mapa externo,
+    // recentralizar) sobem junto com ela. A altura máxima deixa livres
+    // os controles do topo e esses botões.
+
+    const sheetVisibleHeight =
+        useRef(new Animated.Value(0)).current;
+
+    const bottomButtonsLift =
+        useRef(Animated.multiply(sheetVisibleHeight, -1)).current;
+
+    const [mapAreaHeight, setMapAreaHeight] =
+        useState(0);
 
     // ============================================================
     // TRACKERS
@@ -321,17 +321,8 @@ export default function MapScreen() {
         useCallback(
             async () => {
                 try {
-                    const stored =
-                        await AsyncStorage.getItem(
-                            STORAGE_KEY
-                        );
-
-                    const list: Tracker[] =
-                        stored
-                            ? JSON.parse(
-                                stored
-                            )
-                            : [];
+                    const list =
+                        await getTrackers();
 
                     setTrackers(list);
 
@@ -644,11 +635,6 @@ export default function MapScreen() {
                 return;
             }
 
-            console.log(
-                '[MapScreen] Nova rota histórica recebida:',
-                incomingRoute.length,
-                'pontos'
-            );
 
             // ========================================================
             // DESLIGA MODOS QUE NÃO PODEM RODAR JUNTO COM HISTÓRICO
@@ -802,9 +788,21 @@ export default function MapScreen() {
         }
 
         if (!selectedTracker.phone) {
+            const trackerId = selectedTracker.id;
+
             Alert.alert(
-                'Telefone necessário',
-                'Este rastreador não possui um telefone cadastrado.'
+                'Número do chip necessário',
+                'Este rastreador não possui o número do chip cadastrado. Cadastre o número para usar a localização por SMS.',
+                [
+                    { text: 'Cancelar', style: 'cancel' },
+                    {
+                        text: 'Editar rastreador',
+                        onPress: () =>
+                            navigation.navigate('HomeScreen', {
+                                editTrackerId: trackerId,
+                            }),
+                    },
+                ]
             );
 
             return;
@@ -906,6 +904,15 @@ export default function MapScreen() {
             Alert.alert(
                 'Rastreador necessário',
                 'Selecione um rastreador primeiro.'
+            );
+
+            return;
+        }
+
+        if (!apiConfigured) {
+            alertApiNotConfigured(
+                navigation,
+                'O Tempo Real'
             );
 
             return;
@@ -1078,6 +1085,19 @@ export default function MapScreen() {
         }
 
         // --------------------------------------------------------
+        // API DO SERVIDOR
+        // --------------------------------------------------------
+
+        if (!apiConfigured) {
+            alertApiNotConfigured(
+                navigation,
+                'O Modo Vigilante'
+            );
+
+            return;
+        }
+
+        // --------------------------------------------------------
         // IMEI
         // --------------------------------------------------------
 
@@ -1211,8 +1231,17 @@ export default function MapScreen() {
                 ? routePoints
                 : [];
 
-    const tripDistance =
-        formatTripDistance(currentTripDistanceKm);
+    // Controles do topo + margem, e os botões de baixo (46 + 25 + folga).
+    const sheetMaxHeight =
+        mapAreaHeight -
+        CONTROLS_BOTTOM -
+        12 -
+        84;
+
+    const liveForSelected =
+        realTimeEnabled &&
+        !!selectedTracker &&
+        selectedTracker.id === activeTrackerId;
 
     // ============================================================
     // RENDER
@@ -1223,6 +1252,11 @@ export default function MapScreen() {
             style={{
                 flex: 1,
             }}
+            onLayout={(event) =>
+                setMapAreaHeight(
+                    event.nativeEvent.layout.height
+                )
+            }
         >
             {loading ? (
                 <View
@@ -1337,29 +1371,84 @@ export default function MapScreen() {
             />
 
             {/* ==================================================
-                RECENTRALIZAR
+                BOTÕES DE BAIXO (sobem junto com a barra)
             ================================================== */}
 
-            {location && (
-                <RecenterButton
-                    followEnabled={
-                        followEnabled
-                    }
+            <Animated.View
+                pointerEvents="box-none"
+                style={{
+                    position: 'absolute',
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: 84,
+                    zIndex: 25,
+                    transform: [
+                        {
+                            translateY:
+                                bottomButtonsLift,
+                        },
+                    ],
+                }}
+            >
+                <ExternalMapButton
                     onPress={
-                        handleRecenter
+                        handleOpenExternalMap
                     }
                 />
-            )}
+
+                {location && (
+                    <RecenterButton
+                        followEnabled={
+                            followEnabled
+                        }
+                        onPress={
+                            handleRecenter
+                        }
+                    />
+                )}
+            </Animated.View>
+
+            {/* ==================================================
+                INFORMAÇÕES DO RASTREADOR
+            ================================================== */}
+
+            {!loading &&
+                selectedTracker &&
+                sheetMaxHeight > 0 && (
+                    <TrackerInfoSheet
+                        tracker={
+                            selectedTracker
+                        }
+                        location={
+                            location
+                        }
+                        live={{
+                            active:
+                                liveForSelected,
+                            moving:
+                                isMoving,
+                            location:
+                                liveForSelected
+                                    ? latestLocation
+                                    : null,
+                            tripKm:
+                                currentTripDistanceKm,
+                        }}
+                        maxHeight={
+                            sheetMaxHeight
+                        }
+                        visibleHeight={
+                            sheetVisibleHeight
+                        }
+                    />
+                )}
 
             {/* ==================================================
                 CONTROLES
             ================================================== */}
 
             <MapControls
-                onOpenExternalMap={
-                    handleOpenExternalMap
-                }
-
                 onShowLastLocation={
                     handleShowLastLocation
                 }
@@ -1396,16 +1485,6 @@ export default function MapScreen() {
                     handleToggleVigilante
                 }
 
-                tripInfo={
-                    realTimeEnabled &&
-                        !isHistoricalRoute &&
-                        isMoving
-                        ? {
-                            speed: `${formatSpeedKmh(latestLocation?.speed)} km/h`,
-                            distance: `${tripDistance.value} ${tripDistance.unit}`,
-                        }
-                        : null
-                }
 
                 checkingVigilante={
                     checkingVigilante

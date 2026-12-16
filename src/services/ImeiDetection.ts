@@ -1,4 +1,5 @@
 import { TrackerService } from './Trackerservice';
+import { debugLog } from '../utils/debugLog';
 
 /**
  * Tenta detectar o IMEI de um rastreador enviando PARAM# via SMS, com timeout
@@ -12,14 +13,14 @@ export function detectImeiInBackground(
 ): Promise<string | null> {
     return new Promise((resolve) => {
         const timeout = setTimeout(() => {
-            console.log('⏰ Timeout de 1 minuto aguardando IMEI do rastreador.');
+            debugLog('⏰ Timeout de 1 minuto aguardando IMEI do rastreador.');
             resolve(null);
         }, timeoutMs);
 
         service.getParams()
             .then((reply) => {
                 if (reply.imei) {
-                    console.log('🔗 IMEI detectado automaticamente:', reply.imei);
+                    debugLog('🔗 IMEI detectado automaticamente:', reply.imei);
                     onDetected(reply.imei);
                     resolve(reply.imei);
                     return;
@@ -28,7 +29,7 @@ export function detectImeiInBackground(
                 resolve(null);
             })
             .catch((error) => {
-                console.log('⚠️ Não foi possível detectar o IMEI automaticamente:', error.message);
+                debugLog('⚠️ Não foi possível detectar o IMEI automaticamente:', error.message);
                 resolve(null);
             })
             .finally(() => {

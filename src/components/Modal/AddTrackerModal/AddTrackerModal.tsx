@@ -13,8 +13,10 @@ import {
 import { styles } from './styles';
 import { normalizeToE164 } from '../../../utils/phone';
 import { useTheme } from '../../../contexts/ThemeContext';
-import { APP_GREEN } from '../../../theme/colors';
 import { PopIn } from '../../Motion';
+
+// IMEI padrão tem 15 dígitos (etiqueta do aparelho / resposta do PARAM#).
+const IMEI_LENGTH = 15;
 
 interface Props {
 
@@ -22,17 +24,22 @@ interface Props {
 
     onClose(): void;
 
-    onAdd(name: string, phone: string): Promise<void> | void;
+    /**
+     * phone vazio = rastreador sem comandos SMS (só servidor).
+     * imei undefined = não informado (detectado via PARAM# se houver telefone).
+     */
+    onAdd(name: string, phone: string, imei?: string): Promise<void> | void;
 
     initialName?: string;
 
+    /** DDD + número (ex: 61999999999), como o usuário digita. */
     initialPhone?: string;
+
+    initialImei?: string;
 
     title?: string;
 
     submitLabel?: string;
-
-    allowPhoneEdit?: boolean;
 
 }
 
@@ -48,23 +55,25 @@ export default function AddTrackerModal({
 
     initialPhone = '',
 
+    initialImei = '',
+
     title = 'Novo Rastreador',
 
     submitLabel = 'Adicionar',
-
-    allowPhoneEdit = true,
 
 }: Props) {
 
     const { isDark, colors } = useTheme();
     const [name, setName] = useState(initialName);
     const [phone, setPhone] = useState(initialPhone);
+    const [imei, setImei] = useState(initialImei);
     const [loading, setLoading] = useState(false);
 
     useEffect(() => {
         setName(initialName);
         setPhone(initialPhone);
-    }, [initialName, initialPhone, visible]);
+        setImei(initialImei);
+    }, [initialName, initialPhone, initialImei, visible]);
 
     async function handleAdd() {
         if (loading) return;
@@ -74,16 +83,32 @@ export default function AddTrackerModal({
             return;
         }
 
-        const valueToSave = allowPhoneEdit ? phone : initialPhone;
+        // Telefone = comandos SMS; IMEI = servidor. Precisa de pelo menos um.
+        if (phone === '' && imei === '') {
+            Alert.alert(
+                'Aviso',
+                'Informe o número do chip (para usar comandos SMS), o IMEI (para acompanhar pelo servidor) ou os dois.'
+            );
+            return;
+        }
 
-        if (allowPhoneEdit && (phone.trim() === '' || phone.length < 10)) {
+        if (phone !== '' && phone.length < 10) {
             Alert.alert('Aviso', 'Número inválido. Digite o DDD + número (ex: 61999999999).');
+            return;
+        }
+
+        if (imei !== '' && imei.length !== IMEI_LENGTH) {
+            Alert.alert('Aviso', `IMEI inválido. O IMEI deve ter ${IMEI_LENGTH} dígitos.`);
             return;
         }
 
         try {
             setLoading(true);
-            await onAdd(name, allowPhoneEdit ? normalizeToE164(phone) : normalizeToE164(valueToSave));
+            await onAdd(
+                name,
+                phone !== '' ? normalizeToE164(phone) : '',
+                imei !== '' ? imei : undefined
+            );
         } catch (error: any) {
             Alert.alert(
                 'Erro ao adicionar rastreador',
@@ -100,6 +125,7 @@ export default function AddTrackerModal({
     function handleClose() {
         setName('');
         setPhone('');
+        setImei('');
         onClose();
     }
 
@@ -117,10 +143,19 @@ export default function AddTrackerModal({
         }
     }
 
+    function handleImeiChange(value: string) {
+        const onlyNumbers = value.replace(/\D/g, '');
+
+        if (onlyNumbers.length <= IMEI_LENGTH) {
+            setImei(onlyNumbers);
+        }
+    }
+
     const containerStyle = [styles.container, isDark && styles.darkContainer];
     const titleStyle = [styles.title, isDark && styles.darkTitle];
     const inputStyle = [styles.input, styles.inputSpacing, isDark && styles.darkInput];
     const cancelTextStyle = [styles.cancelButtonText, isDark && styles.darkCancelButtonText];
+    const hintStyle = [styles.hintText, isDark && styles.darkHintText];
 
     return (
 
@@ -133,7 +168,9 @@ export default function AddTrackerModal({
                         <View style={styles.loadingContainer}>
                             <ActivityIndicator size="large" color={isDark ? '#F3F4F6' : colors.primary} />
                             <Text style={[styles.loadingText, isDark && styles.darkLoadingText]}>
-                                Conectando ao rastreador...
+                                {imei !== ''
+                                    ? 'Verificando IMEI...'
+                                    : 'Conectando ao rastreador...'}
                             </Text>
                         </View>
                     ) : (
@@ -149,29 +186,33 @@ export default function AddTrackerModal({
                                 editable={!loading}
                             />
 
-                            {allowPhoneEdit && (
-                                <TextInput
-                                    placeholder="Ex: 11912345678"
-                                    placeholderTextColor={isDark ? '#AFB9C7' : '#8E8E93'}
-                                    keyboardType="phone-pad"
-                                    value={phone}
-                                    onChangeText={handlePhoneChange}
-                                    maxLength={11}
-                                    style={[inputStyle, styles.inputSpacing]}
-                                    editable={!loading}
-                                />
-                            )}
+                            <TextInput
+                                placeholder="Número do chip (ex: 11912345678)"
+                                placeholderTextColor={isDark ? '#AFB9C7' : '#8E8E93'}
+                                keyboardType="phone-pad"
+                                value={phone}
+                                onChangeText={handlePhoneChange}
+                                maxLength={11}
+                                style={[inputStyle, styles.fieldWithHint]}
+                                editable={!loading}
+                            />
+                            <Text style={hintStyle}>
+                                Usado para comandos SMS e localização por SMS.
+                            </Text>
 
-                            {!allowPhoneEdit && (
-                                <View style={[inputStyle, styles.inputSpacing, { opacity: 0.9 }]}>
-                                    <Text style={{
-                                        color: isDark ? '#AFB9C7' : '#6B7280',
-                                        fontSize: 15,
-                                    }}>
-                                        {initialPhone || 'Número do chip não disponível'}
-                                    </Text>
-                                </View>
-                            )}
+                            <TextInput
+                                placeholder="IMEI (15 dígitos)"
+                                placeholderTextColor={isDark ? '#AFB9C7' : '#8E8E93'}
+                                keyboardType="number-pad"
+                                value={imei}
+                                onChangeText={handleImeiChange}
+                                maxLength={IMEI_LENGTH}
+                                style={[inputStyle, styles.fieldWithHint]}
+                                editable={!loading}
+                            />
+                            <Text style={hintStyle}>
+                                Usado para acompanhar em tempo real pelo servidor. Se já souber (etiqueta do aparelho ou caixa), o app não precisa enviar SMS.
+                            </Text>
 
                             <TouchableOpacity style={[styles.primaryButton, { backgroundColor: colors.primary }]} onPress={handleAdd} disabled={loading}>
                                 <Text style={styles.primaryButtonText}>{submitLabel}</Text>

@@ -11,8 +11,9 @@ import { useRealTime } from '../../contexts/RealTimeContext';
 import { useTrackerServiceProvider } from '../../contexts/TrackerServiceContext';
 import { APP_GREEN } from '../../theme/colors';
 import { ScreenFocusTransition } from '../../components/Motion';
+import type { DrawerParamList, RootNavigation } from '../types';
 
-const Drawer = createDrawerNavigator();
+const Drawer = createDrawerNavigator<DrawerParamList>();
 
 // SOLUÇÃO: Declaramos o componente fixo aqui fora para o React não recriá-lo na renderização
 function EmptyScreen() {
@@ -127,14 +128,7 @@ export default function DrawerNavigator() {
                                 clearService();
 
                                 await logout();
-                                const parent = navigation.getParent();
-                                const root = parent?.getParent() ?? parent;
-
-                                if (root && 'replace' in root) {
-                                    (root as any).replace('Login');
-                                    return;
-                                }
-                                navigation.navigate('Login');
+                                navigation.getParent<RootNavigation>()?.replace('Login');
                             } catch (error) {
                                 console.error(error);
                             }

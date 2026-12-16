@@ -41,6 +41,24 @@ export const styles = StyleSheet.create({
         backgroundColor: '#18212d',
         color: '#F3F4F6',
     },
+    label: {
+        fontSize: 13,
+        fontWeight: '600',
+        color: '#5F6F5C',
+        marginBottom: 6,
+    },
+    darkLabel: {
+        color: '#AFB9C7',
+    },
+    hint: {
+        fontSize: 12,
+        color: '#5F6F5C',
+        marginTop: -6,
+        marginBottom: 12,
+    },
+    darkHint: {
+        color: '#AFB9C7',
+    },
     primaryButton: {
         backgroundColor: APP_GREEN,
         borderRadius: 8,

@@ -7,6 +7,7 @@
 import React, {
     useCallback,
     useEffect,
+    useRef,
     useState,
 } from 'react';
 
@@ -27,8 +28,6 @@ import {
     SafeAreaView,
 } from 'react-native-safe-area-context';
 
-import AsyncStorage from '@react-native-async-storage/async-storage';
-
 import {
     MaterialIcons,
 } from '@expo/vector-icons';
@@ -36,9 +35,19 @@ import {
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as Notifications from 'expo-notifications';
 
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useFocusEffect } from '@react-navigation/native';
 
 import { styles } from './styles';
+import {
+    Chevron,
+    DANGER,
+    SectionTitle,
+    SettingRow,
+    StopButton,
+    ValueText,
+    WARNING,
+} from './components';
+import { useFactoryReset } from './useFactoryReset';
 
 import {
     useTheme,
@@ -47,31 +56,44 @@ import {
 import {
     getCredentials,
     saveCredentials,
-    clearCredentials,
     getBiometricEnabled,
     setBiometricEnabled,
     logout,
 } from '../../services/storage/authStorage';
 
-import { clearTrackerLocationCache } from '../../services/storage/LastlocationStorage';
-import { clearTrackerRoutes } from '../../services/storage/RouteHistoryStorage';
 import { requestNotificationPermissions } from '../../services/NotificationService';
-import { fetchAllTrackers, getServerInfo } from '../../services/TrackerApiService';
+import {
+    fetchAllTrackers,
+    pairWithServer,
+    parsePairingQr,
+    testApiConnection,
+    type PairingResult,
+} from '../../services/TrackerApiService';
+import {
+    clearApiConfig,
+    getApiConfig,
+    getApiUrlSecurity,
+    normalizeApiUrl,
+    saveApiConfig,
+    useApiConfig,
+    type ApiConfig,
+} from '../../services/storage/apiConfigStorage';
+import { getTrackers, importTrackers, planTrackerImport } from '../../services/storage/trackerStorage';
 
 import { useRealTime } from '../../contexts/RealTimeContext';
 import { useTrackerServiceProvider } from '../../contexts/TrackerServiceContext';
 import { useStoredTrackers } from '../../hooks/useStoredTrackers';
+import { useAppUpdate } from '../../contexts/AppUpdateContext';
+import { getInstalledVersion } from '../../services/AppUpdate';
 
 import Collapsible from '../../components/Collapsible';
-import { RotatingChevron } from '../../components/AnimatedDropdown';
+import PasswordConfirmModal from '../../components/PasswordConfirmModal';
+import QrScannerModal from '../../components/QrScannerModal';
 import ScreenHeader from '../../components/ScreenHeader';
 import { APP_THEMES, APP_THEME_OPTIONS, type AppThemeName } from '../../theme/colors';
 
 import appConfig from '../../../app.json';
-
-const DANGER = '#D32F2F';
-
-type IconName = React.ComponentProps<typeof MaterialIcons>['name'];
+import type { DrawerScreenNavigation, DrawerScreenRoute, RootNavigation } from '../../routes/types';
 
 type ServerTest =
     | { state: 'idle' }
@@ -79,110 +101,21 @@ type ServerTest =
     | { state: 'ok'; ms: number; trackers: number }
     | { state: 'error'; message: string };
 
-// ============================================================
-// PEÇAS DA INTERFACE (fora do componente para não remontar a cada render)
-// ============================================================
+// Resultado do "Salvar e testar" da API, exibido abaixo dos campos.
+type ApiSaveResult = { tone: 'ok' | 'warning' | 'error'; message: string };
 
-function SectionTitle({ children }: { children: string }) {
-    const { colors } = useTheme();
+const STOPPED_NOTE = ' Tempo real e Modo Vigilante foram desligados; ligue de novo pelo mapa.';
 
-    return <Text style={[styles.sectionTitle, { color: colors.textMuted }]}>{children}</Text>;
-}
 
-function SettingRow({
-    icon,
-    title,
-    subtitle,
-    onPress,
-    right,
-    iconColor,
-    titleColor,
-    disabled,
-}: {
-    icon: IconName;
-    title: string;
-    subtitle?: string;
-    onPress?: () => void;
-    right?: React.ReactNode;
-    iconColor?: string;
-    titleColor?: string;
-    disabled?: boolean;
-}) {
-    const { colors } = useTheme();
-
-    const content = (
-        <>
-            <View style={[styles.rowIcon, { backgroundColor: colors.backgroundAlt }]}>
-                <MaterialIcons name={icon} size={20} color={iconColor ?? colors.primary} />
-            </View>
-
-            <View style={styles.rowText}>
-                <Text style={[styles.rowTitle, { color: titleColor ?? colors.text }]}>{title}</Text>
-                {subtitle ? (
-                    <Text style={[styles.rowSubtitle, { color: colors.textMuted }]}>{subtitle}</Text>
-                ) : null}
-            </View>
-
-            {right}
-        </>
-    );
-
-    if (!onPress) {
-        return <View style={styles.row}>{content}</View>;
-    }
-
-    return (
-        <TouchableOpacity
-            style={[styles.row, disabled && { opacity: 0.6 }]}
-            onPress={onPress}
-            disabled={disabled}
-            activeOpacity={0.7}
-        >
-            {content}
-        </TouchableOpacity>
-    );
-}
-
-function Chevron({ open }: { open?: boolean }) {
-    const { colors } = useTheme();
-
-    if (open === undefined) {
-        return <MaterialIcons name="chevron-right" size={24} color={colors.textMuted} />;
-    }
-
-    return (
-        <RotatingChevron open={open}>
-            <MaterialIcons name="expand-more" size={24} color={colors.textMuted} />
-        </RotatingChevron>
-    );
-}
-
-function ValueText({ children, color }: { children: string; color?: string }) {
-    const { colors } = useTheme();
-
-    return (
-        <Text style={[styles.rowValue, { color: color ?? colors.textMuted }]} numberOfLines={1}>
-            {children}
-        </Text>
-    );
-}
-
-function StopButton({ onPress }: { onPress: () => void }) {
-    return (
-        <TouchableOpacity
-            style={[styles.smallButton, { borderColor: DANGER }]}
-            onPress={onPress}
-            activeOpacity={0.8}
-        >
-            <Text style={[styles.smallButtonText, { color: DANGER }]}>Desligar</Text>
-        </TouchableOpacity>
-    );
-}
+type Props = {
+    navigation: DrawerScreenNavigation<'Configurações'>;
+    route: DrawerScreenRoute<'Configurações'>;
+};
 
 export default function SettingsScreen({
     navigation,
-}: any) {
-    const nav = useNavigation<any>();
+    route,
+}: Props) {
     const {
         isDark,
         activeTheme,
@@ -199,9 +132,16 @@ export default function SettingsScreen({
         activeVigilanteTrackerName,
     } = useRealTime();
     const { clearService } = useTrackerServiceProvider();
-    const { trackers } = useStoredTrackers();
+    const { trackers, reload: reloadTrackers } = useStoredTrackers();
 
-    const server = getServerInfo();
+    const {
+        config: apiConfig,
+        configured: apiConfigured,
+        loaded: apiLoaded,
+    } = useApiConfig();
+
+    const scrollRef = useRef<ScrollView>(null);
+    const serverSectionY = useRef(0);
 
     // Conta
     const [username, setUsername] = useState('');
@@ -223,10 +163,40 @@ export default function SettingsScreen({
 
     // Servidor
     const [serverTest, setServerTest] = useState<ServerTest>({ state: 'idle' });
+    const [apiOpen, setApiOpen] = useState(false);
+    // O formulário da API só abre com a senha do app (a mesma dos
+    // parâmetros por SMS), para não ser alterado por engano.
+    const [apiPasswordVisible, setApiPasswordVisible] = useState(false);
+    const [apiUrl, setApiUrl] = useState('');
+    const [apiKey, setApiKey] = useState('');
+    const [showApiKey, setShowApiKey] = useState(false);
+    const [apiSaving, setApiSaving] = useState(false);
+    const [apiResult, setApiResult] = useState<ApiSaveResult | null>(null);
+    // QR "Conectar app" do painel do servidor (Servidor › Conectar app).
+    const [scannerVisible, setScannerVisible] = useState(false);
 
-    // Dados
-    const [clearing, setClearing] = useState(false);
-    const [clearingCache, setClearingCache] = useState(false);
+    // Restaurar padrões de fábrica
+    const {
+        clearing,
+        resetPasswordVisible,
+        setResetPasswordVisible,
+        handleFactoryReset,
+        handleResetPasswordSuccess,
+    } = useFactoryReset({
+        trackerCount: trackers.length,
+        apiConfigured,
+        onDone: goToLogin,
+    });
+
+    // Atualização do app
+    const {
+        enabled: updaterEnabled,
+        available: updateAvailable,
+        checking: checkingUpdate,
+        checkNow: checkUpdateNow,
+        openUpdate,
+    } = useAppUpdate();
+    const installedVersion = getInstalledVersion();
 
     /**
      * ========================================================
@@ -414,6 +384,302 @@ export default function SettingsScreen({
      * SERVIDOR
      * ========================================================
      */
+    function openApiForm() {
+        // A chave salva nunca volta para o campo: em branco = manter.
+        setApiUrl(getApiConfig()?.url ?? '');
+        setApiKey('');
+        setShowApiKey(false);
+        setApiResult(null);
+        setApiOpen(true);
+    }
+
+    function toggleApiForm() {
+        if (apiOpen) {
+            setApiOpen(false);
+            return;
+        }
+
+        setApiPasswordVisible(true);
+    }
+
+    function handleApiPasswordSuccess() {
+        setApiPasswordVisible(false);
+        openApiForm();
+
+        setTimeout(() => {
+            scrollRef.current?.scrollTo({
+                y: Math.max(0, serverSectionY.current - 40),
+                animated: true,
+            });
+        }, 350);
+    }
+
+    // Ao sair da tela o formulário fecha: na volta, pede a senha de novo.
+    useFocusEffect(
+        useCallback(() => {
+            return () => {
+                setApiOpen(false);
+                setApiPasswordVisible(false);
+            };
+        }, [])
+    );
+
+    // Outras telas abrem esta já no formulário da API, navegando com
+    // { section: 'api' } (alertApiNotConfigured / ApiRequiredNotice).
+    const requestedSection = route.params?.section;
+
+    useEffect(() => {
+        if (requestedSection !== 'api') {
+            return;
+        }
+
+        navigation.setParams({ section: undefined });
+        setApiPasswordVisible(true);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [requestedSection]);
+
+    /**
+     * Grava (ou remove, com null) a configuração. Tempo Real e Vigilante
+     * ligados continuariam no servidor antigo (o WebSocket guarda o
+     * endereço): são desligados. Retorna true se desligou algum.
+     */
+    async function applyApiConfig(next: ApiConfig | null): Promise<boolean> {
+        const changed =
+            next?.url !== apiConfig?.url ||
+            next?.apiKey !== apiConfig?.apiKey;
+
+        if (next) {
+            await saveApiConfig(next);
+        } else {
+            await clearApiConfig();
+        }
+
+        setServerTest({ state: 'idle' });
+
+        if (changed && (realTimeEnabled || vigilanteEnabled)) {
+            stopRealTime();
+            stopVigilante();
+            return true;
+        }
+
+        return false;
+    }
+
+    async function handleSaveApi() {
+        const url = normalizeApiUrl(apiUrl);
+
+        if (!url) {
+            Alert.alert(
+                'URL inválida',
+                'Informe o endereço do servidor com a porta, por exemplo: https://meuservidor.com:9443'
+            );
+            return;
+        }
+
+        const key = apiKey.trim() || apiConfig?.apiKey || '';
+
+        if (!key) {
+            Alert.alert('Chave obrigatória', 'Informe a chave da API do servidor.');
+            return;
+        }
+
+        const next: ApiConfig = { url, apiKey: key };
+
+        setApiUrl(url);
+        setApiSaving(true);
+        setApiResult(null);
+
+        try {
+            const result = await testApiConnection(next);
+
+            if (result.ok) {
+                const stopped = await applyApiConfig(next);
+
+                setApiKey('');
+                setShowApiKey(false);
+                setApiResult({
+                    tone: 'ok',
+                    message:
+                        `Conectado em ${result.ms} ms · ${result.trackers} rastreador(es) no servidor. Configuração salva.` +
+                        (stopped ? STOPPED_NOTE : ''),
+                });
+                return;
+            }
+
+            setApiResult({ tone: 'error', message: `${result.message} Nada foi salvo.` });
+
+            // Servidor fora do ar no momento não quer dizer que a
+            // configuração está errada: deixa o usuário decidir.
+            if (result.unreachable) {
+                Alert.alert(
+                    'Servidor não respondeu',
+                    `${result.message}\n\nSe o servidor estiver fora do ar só agora, você pode salvar assim mesmo.`,
+                    [
+                        { text: 'Cancelar', style: 'cancel' },
+                        {
+                            text: 'Salvar mesmo assim',
+                            onPress: async () => {
+                                try {
+                                    const stopped = await applyApiConfig(next);
+
+                                    setApiKey('');
+                                    setShowApiKey(false);
+                                    setApiResult({
+                                        tone: 'warning',
+                                        message:
+                                            'Configuração salva sem confirmar a conexão. Use "Testar conexão" quando o servidor voltar.' +
+                                            (stopped ? STOPPED_NOTE : ''),
+                                    });
+                                } catch {
+                                    setApiResult({ tone: 'error', message: 'Não foi possível salvar a configuração.' });
+                                }
+                            },
+                        },
+                    ]
+                );
+            }
+        } catch (error) {
+            console.warn('Erro ao salvar a configuração da API:', error);
+            setApiResult({ tone: 'error', message: 'Não foi possível salvar a configuração.' });
+        } finally {
+            setApiSaving(false);
+        }
+    }
+
+    function handleRemoveApi() {
+        Alert.alert(
+            'Remover configuração da API',
+            'Tempo real, Modo Vigilante, alertas, relatórios e o histórico do servidor deixam de funcionar até você configurar de novo. Os recursos por SMS continuam funcionando.',
+            [
+                { text: 'Cancelar', style: 'cancel' },
+                {
+                    text: 'Remover',
+                    style: 'destructive',
+                    onPress: async () => {
+                        try {
+                            await applyApiConfig(null);
+
+                            setApiUrl('');
+                            setApiKey('');
+                            setApiResult(null);
+                            setApiOpen(false);
+                        } catch {
+                            Alert.alert('Erro', 'Não foi possível remover a configuração.');
+                        }
+                    },
+                },
+            ]
+        );
+    }
+
+    /**
+     * QR "Conectar app": o QR traz a URL e um token de uso único; o
+     * servidor troca o token pela chave da API e pelos rastreadores
+     * escolhidos no painel. Confirma antes de gravar.
+     */
+    function handleOpenScanner() {
+        setApiResult(null);
+        setScannerVisible(true);
+    }
+
+    async function handleQrScanned(data: string) {
+        setScannerVisible(false);
+
+        const qr = parsePairingQr(data);
+
+        if (!qr) {
+            Alert.alert(
+                'QR code não reconhecido',
+                'Este não é o QR do servidor. No painel do servidor, abra Servidor › Conectar app e gere o QR code.'
+            );
+            return;
+        }
+
+        setApiSaving(true);
+        setApiResult(null);
+
+        try {
+            const paired = await pairWithServer(qr);
+            const plan = planTrackerImport(await getTrackers(), paired.trackers);
+
+            const lines = [`URL: ${paired.url}`, ''];
+
+            if (paired.trackers.length === 0) {
+                lines.push('Nenhum rastreador escolhido no painel.');
+            } else {
+                lines.push(
+                    plan.added.length > 0
+                        ? `${plan.added.length} rastreador(es) novo(s): ${plan.added.map(t => t.name).join(', ')}.`
+                        : 'Nenhum rastreador novo.'
+                );
+
+                if (plan.existing.length > 0) {
+                    lines.push(`${plan.existing.length} já cadastrado(s) neste celular, que ficam como estão.`);
+                }
+            }
+
+            if (apiConfigured) {
+                lines.push('', 'A URL e a chave da API atuais serão substituídas.');
+            }
+
+            Alert.alert('Servidor encontrado', lines.join('\n'), [
+                {
+                    text: 'Cancelar',
+                    style: 'cancel',
+                    onPress: () =>
+                        setApiResult({
+                            tone: 'warning',
+                            message: 'Nada foi salvo. Cada QR vale uma vez: para configurar, gere outro no painel do servidor.',
+                        }),
+                },
+                { text: 'Configurar', onPress: () => void finishPairing(paired) },
+            ]);
+        } catch (error: any) {
+            setApiResult({ tone: 'error', message: error?.message ?? 'Não foi possível ler a configuração do servidor.' });
+        } finally {
+            setApiSaving(false);
+        }
+    }
+
+    async function finishPairing(paired: PairingResult) {
+        const next: ApiConfig = { url: paired.url, apiKey: paired.apiKey };
+
+        setApiSaving(true);
+
+        try {
+            const stopped = await applyApiConfig(next);
+            const imported = await importTrackers(paired.trackers);
+
+            setApiUrl(next.url);
+            setApiKey('');
+            setShowApiKey(false);
+            void reloadTrackers();
+
+            const added = imported.added.length > 0
+                ? ` ${imported.added.length} rastreador(es) adicionado(s); preencha o número do chip na tela inicial para usar SMS.`
+                : '';
+
+            const result = await testApiConnection(next);
+
+            setApiResult(
+                result.ok
+                    ? {
+                        tone: 'ok',
+                        message: `Configurado pelo QR. Conectado em ${result.ms} ms.${added}` + (stopped ? STOPPED_NOTE : ''),
+                    }
+                    : {
+                        tone: 'warning',
+                        message: `Configuração salva, mas o teste falhou: ${result.message}${added}` + (stopped ? STOPPED_NOTE : ''),
+                    }
+            );
+        } catch (error) {
+            console.warn('Erro ao salvar a configuração do QR:', error);
+            setApiResult({ tone: 'error', message: 'Não foi possível salvar a configuração.' });
+        } finally {
+            setApiSaving(false);
+        }
+    }
+
     async function handleTestServer() {
         setServerTest({ state: 'testing' });
 
@@ -430,50 +696,11 @@ export default function SettingsScreen({
         } catch (error: any) {
             setServerTest({
                 state: 'error',
-                message: error?.message ?? 'Não foi possível conectar ao servidor.',
+                message:
+                    (error?.message ?? 'Não foi possível conectar ao servidor.') +
+                    ' Se o servidor mudou de endereço ou de chave, leia o QR de novo em API do servidor.',
             });
         }
-    }
-
-    /**
-     * ========================================================
-     * DADOS DO APARELHO
-     * ========================================================
-     */
-    function handleClearCache() {
-        if (vigilanteEnabled) {
-            Alert.alert(
-                'Modo Vigilante ativo',
-                'Desligue o Modo Vigilante antes de limpar o cache — ele usa a última posição salva como referência.'
-            );
-            return;
-        }
-
-        Alert.alert(
-            'Limpar cache de localização',
-            'Apaga as últimas posições e rotas guardadas neste aparelho. Os rastreadores, alertas e o histórico no servidor não são afetados.',
-            [
-                { text: 'Cancelar', style: 'cancel' },
-                {
-                    text: 'Limpar',
-                    style: 'destructive',
-                    onPress: async () => {
-                        setClearingCache(true);
-
-                        try {
-                            for (const tracker of trackers) {
-                                await clearTrackerLocationCache(tracker.id);
-                                await clearTrackerRoutes(tracker.id);
-                            }
-
-                            Alert.alert('Concluído', 'Cache de localização apagado.');
-                        } finally {
-                            setClearingCache(false);
-                        }
-                    },
-                },
-            ]
-        );
     }
 
     /**
@@ -481,8 +708,7 @@ export default function SettingsScreen({
      * os dados antigos em memória.
      */
     function goToLogin() {
-        const root = navigation?.getParent?.() ?? nav.getParent?.();
-        root?.replace?.('Login');
+        navigation.getParent<RootNavigation>()?.replace('Login');
     }
 
     function handleLogout() {
@@ -509,56 +735,20 @@ export default function SettingsScreen({
         ]);
     }
 
-    /**
-     * Restaurar Padrões de Fábrica
-     */
-    function handleFactoryReset() {
-        Alert.alert(
-            'Restaurar padrões de fábrica',
-            'Isso vai apagar todas as configurações, rastreadores e dados do app e restaurar o estado de fábrica. Deseja continuar?',
-            [
-                { text: 'Não', style: 'cancel' },
-                {
-                    text: 'Sim',
-                    style: 'destructive',
-                    onPress: async () => {
-                        setClearing(true);
+    async function handleCheckUpdate() {
+        if (updateAvailable) {
+            openUpdate();
+            return;
+        }
 
-                        try {
-                            // Para tudo que está rodando antes de
-                            // apagar os dados.
-                            stopRealTime();
-                            stopVigilante();
-                            clearService();
+        const result = await checkUpdateNow();
 
-                            await AsyncStorage.clear();
-
-                            // AsyncStorage.clear() não alcança o
-                            // SecureStore — sem isso a senha antiga
-                            // continuava valendo.
-                            await clearCredentials();
-
-                            await setTheme('light');
-                            await logout();
-
-                            Alert.alert(
-                                'Concluído',
-                                'O app foi restaurado para os padrões de fábrica. Entre com usuário e senha padrão (root / root).'
-                            );
-
-                            goToLogin();
-                        } catch (error) {
-                            Alert.alert(
-                                'Erro',
-                                'Não foi possível restaurar o app.'
-                            );
-                        } finally {
-                            setClearing(false);
-                        }
-                    }
-                }
-            ]
-        );
+        if (result === 'up-to-date') {
+            Alert.alert('Tudo certo', `Você já está na versão mais recente (${installedVersion.name}).`);
+        } else if (result === 'error') {
+            Alert.alert('Erro', 'Não foi possível verificar atualizações. Confira a conexão e tente de novo.');
+        }
+        // 'available' abre o modal de atualização sozinho.
     }
 
     const cardStyle = [styles.card, { backgroundColor: colors.surface, borderColor: colors.border }];
@@ -568,6 +758,13 @@ export default function SettingsScreen({
 
     const isCustomTheme = activeTheme !== 'light' && activeTheme !== 'dark';
     const placeholderColor = colors.textMuted;
+
+    const typedApiUrl = normalizeApiUrl(apiUrl);
+    const typedUrlSecurity = typedApiUrl ? getApiUrlSecurity(typedApiUrl) : 'secure';
+    const savedUrlSecurity = apiConfig ? getApiUrlSecurity(apiConfig.url) : 'secure';
+
+    const apiResultColor =
+        apiResult?.tone === 'ok' ? colors.primary : apiResult?.tone === 'warning' ? WARNING : DANGER;
 
     /**
      * ========================================================
@@ -581,6 +778,7 @@ export default function SettingsScreen({
             </View>
 
             <ScrollView
+                ref={scrollRef}
                 contentContainerStyle={styles.scrollContent}
                 keyboardShouldPersistTaps="handled"
             >
@@ -819,52 +1017,209 @@ export default function SettingsScreen({
                     SERVIDOR
                 ================================================= */}
                 <SectionTitle>Servidor</SectionTitle>
-                <View style={cardStyle}>
+                <View
+                    style={cardStyle}
+                    onLayout={(event) => {
+                        serverSectionY.current = event.nativeEvent.layout.y;
+                    }}
+                >
                     <SettingRow
                         icon="dns"
-                        title="Endereço"
-                        subtitle={server.url}
-                    />
-
-                    <View style={dividerStyle} />
-
-                    <SettingRow
-                        icon="vpn-key"
-                        iconColor={server.hasApiKey ? colors.primary : DANGER}
-                        title="Chave de API"
-                        right={
-                            <ValueText color={server.hasApiKey ? colors.primary : DANGER}>
-                                {server.hasApiKey ? 'Configurada' : 'Não configurada'}
-                            </ValueText>
-                        }
-                    />
-
-                    <View style={dividerStyle} />
-
-                    <SettingRow
-                        icon="network-check"
-                        title="Testar conexão"
+                        iconColor={apiConfigured || !apiLoaded ? colors.primary : DANGER}
+                        title="API do servidor"
                         subtitle={
-                            serverTest.state === 'ok'
-                                ? `Conectado em ${serverTest.ms} ms · ${serverTest.trackers} rastreador(es) no servidor.`
-                                : serverTest.state === 'error'
-                                    ? serverTest.message
-                                    : 'Verifica se o app alcança o servidor.'
+                            apiConfig
+                                ? apiConfig.url + (savedUrlSecurity === 'secure' ? '' : ' · sem HTTPS')
+                                : apiLoaded
+                                    ? 'Não configurada. Toque para informar a URL e a chave.'
+                                    : 'Carregando...'
                         }
-                        onPress={handleTestServer}
-                        disabled={serverTest.state === 'testing'}
+                        onPress={toggleApiForm}
                         right={
-                            serverTest.state === 'testing' ? (
-                                <ActivityIndicator color={colors.primary} />
-                            ) : serverTest.state === 'ok' ? (
-                                <MaterialIcons name="check-circle" size={22} color={colors.primary} />
-                            ) : serverTest.state === 'error' ? (
-                                <MaterialIcons name="error" size={22} color={DANGER} />
-                            ) : (
-                                <Chevron />
-                            )
+                            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                {!apiOpen && apiLoaded ? (
+                                    <ValueText color={apiConfigured ? colors.primary : DANGER}>
+                                        {apiConfigured ? 'Configurada' : 'Pendente'}
+                                    </ValueText>
+                                ) : null}
+                                <Chevron open={apiOpen} />
+                            </View>
                         }
                     />
+
+                    <Collapsible open={apiOpen}>
+                        <View style={styles.form}>
+                            <TouchableOpacity
+                                style={[
+                                    styles.primaryButton,
+                                    styles.qrButton,
+                                    { backgroundColor: colors.primary },
+                                    apiSaving && { opacity: 0.7 },
+                                ]}
+                                onPress={handleOpenScanner}
+                                disabled={apiSaving}
+                                activeOpacity={0.85}
+                            >
+                                <MaterialIcons name="qr-code-scanner" size={22} color={colors.buttonText} />
+                                <Text style={[styles.primaryButtonText, { color: colors.buttonText }]}>
+                                    Ler QR do servidor
+                                </Text>
+                            </TouchableOpacity>
+                            <Text style={[styles.inputHint, { color: colors.textMuted }]}>
+                                No painel do servidor: Servidor › Conectar app. Configura a URL e a chave e traz os rastreadores. Ou preencha abaixo.
+                            </Text>
+
+                            <Text style={[styles.inputLabel, { color: colors.textMuted }]}>URL da API</Text>
+                            <TextInput
+                                style={inputStyle}
+                                placeholder="https://meuservidor.com:9443"
+                                placeholderTextColor={placeholderColor}
+                                value={apiUrl}
+                                onChangeText={(text) => {
+                                    setApiUrl(text);
+                                    setApiResult(null);
+                                }}
+                                autoCapitalize="none"
+                                autoCorrect={false}
+                                keyboardType="url"
+                                editable={!apiSaving}
+                            />
+                            <Text style={[styles.inputHint, { color: colors.textMuted }]}>
+                                Endereço com a porta: domínio ou IP, com https:// ou http://. Sem nada na frente, o app usa https://.
+                            </Text>
+
+                            {typedUrlSecurity !== 'secure' ? (
+                                <View style={[styles.securityNote, { borderColor: typedUrlSecurity === 'exposed' ? WARNING : colors.border }]}>
+                                    <MaterialIcons
+                                        name={typedUrlSecurity === 'exposed' ? 'warning-amber' : 'info-outline'}
+                                        size={18}
+                                        color={typedUrlSecurity === 'exposed' ? WARNING : colors.textMuted}
+                                    />
+                                    <Text style={[styles.securityNoteText, { color: colors.text }]}>
+                                        {typedUrlSecurity === 'exposed'
+                                            ? 'Funciona, mas sem HTTPS a chave da API e as posições passam pela internet sem criptografia. O modo mais seguro é usar https:// no servidor (um certificado gratuito, como o do Let\'s Encrypt, resolve).'
+                                            : 'Funciona na rede local. Se o servidor também oferecer https://, prefira — é o modo mais seguro, mesmo dentro de casa.'}
+                                    </Text>
+                                </View>
+                            ) : null}
+
+                            <Text style={[styles.inputLabel, { color: colors.textMuted }]}>Chave da API</Text>
+                            <View style={[inputStyle, styles.passwordWrap]}>
+                                <TextInput
+                                    style={[styles.passwordInput, { color: colors.text }]}
+                                    placeholder={
+                                        apiConfigured
+                                            ? 'Deixe em branco para manter a atual'
+                                            : 'Chave fornecida pelo servidor'
+                                    }
+                                    placeholderTextColor={placeholderColor}
+                                    value={apiKey}
+                                    onChangeText={(text) => {
+                                        setApiKey(text);
+                                        setApiResult(null);
+                                    }}
+                                    secureTextEntry={!showApiKey}
+                                    autoCapitalize="none"
+                                    autoCorrect={false}
+                                    editable={!apiSaving}
+                                />
+                                <TouchableOpacity onPress={() => setShowApiKey(prev => !prev)} hitSlop={8}>
+                                    <MaterialIcons
+                                        name={showApiKey ? 'visibility-off' : 'visibility'}
+                                        size={22}
+                                        color={colors.textMuted}
+                                    />
+                                </TouchableOpacity>
+                            </View>
+
+                            {apiResult ? (
+                                <View
+                                    style={[
+                                        styles.apiResult,
+                                        { borderColor: apiResultColor, backgroundColor: colors.backgroundAlt },
+                                    ]}
+                                >
+                                    <MaterialIcons
+                                        name={
+                                            apiResult.tone === 'ok'
+                                                ? 'check-circle'
+                                                : apiResult.tone === 'warning'
+                                                    ? 'warning'
+                                                    : 'error'
+                                        }
+                                        size={20}
+                                        color={apiResultColor}
+                                    />
+                                    <Text style={[styles.apiResultText, { color: colors.text }]}>
+                                        {apiResult.message}
+                                    </Text>
+                                </View>
+                            ) : null}
+
+                            <TouchableOpacity
+                                style={[
+                                    styles.primaryButton,
+                                    { backgroundColor: colors.primary },
+                                    apiSaving && { opacity: 0.7 },
+                                ]}
+                                onPress={handleSaveApi}
+                                disabled={apiSaving}
+                                activeOpacity={0.85}
+                            >
+                                {apiSaving ? (
+                                    <ActivityIndicator color={colors.buttonText} />
+                                ) : (
+                                    <Text style={[styles.primaryButtonText, { color: colors.buttonText }]}>
+                                        Salvar e testar
+                                    </Text>
+                                )}
+                            </TouchableOpacity>
+
+                            {apiConfigured ? (
+                                <TouchableOpacity
+                                    style={[styles.secondaryButton, { borderColor: DANGER }]}
+                                    onPress={handleRemoveApi}
+                                    disabled={apiSaving}
+                                    activeOpacity={0.8}
+                                >
+                                    <Text style={[styles.secondaryButtonText, { color: DANGER }]}>
+                                        Remover configuração
+                                    </Text>
+                                </TouchableOpacity>
+                            ) : null}
+                        </View>
+                    </Collapsible>
+
+                    {apiConfigured ? (
+                        <>
+                            <View style={dividerStyle} />
+
+                            <SettingRow
+                                icon="network-check"
+                                title="Testar conexão"
+                                subtitle={
+                                    serverTest.state === 'ok'
+                                        ? `Conectado em ${serverTest.ms} ms · ${serverTest.trackers} rastreador(es) no servidor.`
+                                        : serverTest.state === 'error'
+                                            ? serverTest.message
+                                            : 'Verifica se o app alcança o servidor.'
+                                }
+                                onPress={handleTestServer}
+                                disabled={serverTest.state === 'testing'}
+                                right={
+                                    serverTest.state === 'testing' ? (
+                                        <ActivityIndicator color={colors.primary} />
+                                    ) : serverTest.state === 'ok' ? (
+                                        <MaterialIcons name="check-circle" size={22} color={colors.primary} />
+                                    ) : serverTest.state === 'error' ? (
+                                        <MaterialIcons name="error" size={22} color={DANGER} />
+                                    ) : (
+                                        <Chevron />
+                                    )
+                                }
+                            />
+                        </>
+                    ) : null}
                 </View>
 
                 {/* =================================================
@@ -877,17 +1232,6 @@ export default function SettingsScreen({
                         title="Rastreadores cadastrados"
                         right={<ValueText>{String(trackers.length)}</ValueText>}
                     />
-
-                    <View style={dividerStyle} />
-
-                    <SettingRow
-                        icon="cleaning-services"
-                        title="Limpar cache de localização"
-                        subtitle="Últimas posições e rotas guardadas no aparelho."
-                        onPress={handleClearCache}
-                        disabled={clearingCache}
-                        right={clearingCache ? <ActivityIndicator color={colors.primary} /> : <Chevron />}
-                    />
                 </View>
 
                 {/* =================================================
@@ -899,9 +1243,28 @@ export default function SettingsScreen({
                         icon="info-outline"
                         title="Sobre o app"
                         subtitle="Recursos e código-fonte."
-                        onPress={() => (navigation ?? nav).navigate('Info')}
+                        onPress={() => navigation.navigate('Info')}
                         right={<Chevron />}
                     />
+
+                    <View style={dividerStyle} />
+
+                    {updaterEnabled ? (
+                        <SettingRow
+                            icon="system-update"
+                            title={updateAvailable ? `Atualizar para ${updateAvailable.versionName}` : 'Verificar atualizações'}
+                            subtitle={`Instalada: ${installedVersion.name} (build ${installedVersion.code})`}
+                            onPress={handleCheckUpdate}
+                            disabled={checkingUpdate}
+                            right={checkingUpdate ? <ActivityIndicator color={colors.primary} /> : <Chevron />}
+                        />
+                    ) : (
+                        <SettingRow
+                            icon="system-update"
+                            title="Atualizações"
+                            subtitle={`Instalada: ${installedVersion.name}. Atualização pelo app desativada nesta compilação.`}
+                        />
+                    )}
                 </View>
 
                 {/* =================================================
@@ -914,7 +1277,7 @@ export default function SettingsScreen({
                         iconColor={DANGER}
                         titleColor={DANGER}
                         title="Restaurar padrões de fábrica"
-                        subtitle="Apaga configurações, rastreadores e dados do app."
+                        subtitle="Apaga rastreadores, senha, servidor e preferências deste aparelho. Pede a senha do app."
                         onPress={handleFactoryReset}
                         disabled={clearing}
                         right={clearing ? <ActivityIndicator color={DANGER} /> : <Chevron />}
@@ -933,6 +1296,30 @@ export default function SettingsScreen({
                     <Text style={[styles.logoutText, { color: DANGER }]}>Sair da conta</Text>
                 </TouchableOpacity>
             </ScrollView>
+
+            <PasswordConfirmModal
+                visible={apiPasswordVisible}
+                onClose={() => setApiPasswordVisible(false)}
+                onSuccess={handleApiPasswordSuccess}
+                title="API do servidor"
+                subtitle="Digite a senha do app para ver ou alterar a URL e a chave da API."
+            />
+
+            <QrScannerModal
+                visible={scannerVisible}
+                title="QR do servidor"
+                subtitle="No painel do servidor, abra Servidor › Conectar app e aponte a câmera para o QR code."
+                onScanned={handleQrScanned}
+                onClose={() => setScannerVisible(false)}
+            />
+
+            <PasswordConfirmModal
+                visible={resetPasswordVisible}
+                onClose={() => setResetPasswordVisible(false)}
+                onSuccess={handleResetPasswordSuccess}
+                title="Confirmar restauração"
+                subtitle="Digite a senha do app para apagar todos os dados deste aparelho."
+            />
         </SafeAreaView>
     );
 }

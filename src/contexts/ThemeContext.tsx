@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { Appearance } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { APP_THEMES, syncThemeToAppColors, type AppThemeName } from '../theme/colors';
 
@@ -58,6 +59,14 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     useEffect(() => {
         syncThemeToAppColors(activeTheme);
     }, [activeTheme]);
+
+    // Alertas, seletores e teclado do sistema seguem o tema do app,
+    // não o do celular.
+    useEffect(() => {
+        if (isReady) {
+            Appearance.setColorScheme(isDark ? 'dark' : 'light');
+        }
+    }, [isReady, isDark]);
 
     const setTheme = async (mode: AppThemeName) => {
         setActiveTheme(mode);

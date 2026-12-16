@@ -1,5 +1,14 @@
 import { StyleSheet } from 'react-native';
 
+// As cores vêm do tema (index.tsx); aqui só forma e espaçamento.
+
+const shadow = {
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+};
 
 export const styles = StyleSheet.create({
     container: {
@@ -11,58 +20,72 @@ export const styles = StyleSheet.create({
     },
     header: {
         flexDirection: 'row',
-        justifyContent: 'space-between',
         alignItems: 'center',
-        backgroundColor: '#fff',
         borderRadius: 14,
-        paddingHorizontal: 16,
-        paddingVertical: 12,
+        paddingLeft: 10,
+        paddingRight: 12,
+        paddingVertical: 8,
         borderWidth: 1,
-        borderColor: '#E7F0E5',
-        elevation: 4,
-        shadowColor: '#000',
-        shadowOpacity: 0.12,
-        shadowRadius: 6,
-        shadowOffset: { width: 0, height: 2 },
+        ...shadow,
     },
-    darkHeader: {
-        backgroundColor: '#1D2733',
-        borderColor: '#334155',
+    badge: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginRight: 10,
     },
-    headerText: { fontSize: 15, fontWeight: '600', color: '#222', flex: 1 },
-    darkHeaderText: { color: '#F3F4F6' },
-    chevron: { fontSize: 12, color: '#666', marginLeft: 8 },
-    darkChevron: { color: '#AFB9C7' },
+    headerTexts: {
+        flex: 1,
+    },
+    caption: {
+        fontSize: 11,
+        fontWeight: '600',
+        textTransform: 'uppercase',
+        letterSpacing: 0.4,
+    },
+    headerText: {
+        fontSize: 15,
+        fontWeight: '700',
+        marginTop: 1,
+    },
     list: {
-        backgroundColor: '#fff',
         borderRadius: 14,
-        marginTop: 4,
+        marginTop: 6,
         borderWidth: 1,
-        borderColor: '#E7F0E5',
-        elevation: 4,
-        shadowColor: '#000',
-        shadowOpacity: 0.12,
-        shadowRadius: 6,
-        shadowOffset: { width: 0, height: 2 },
         overflow: 'hidden',
+        ...shadow,
     },
-    darkList: {
-        backgroundColor: '#1D2733',
-        borderColor: '#334155',
+    listContent: {
+        padding: 6,
+        gap: 2,
     },
     item: {
-        paddingHorizontal: 16,
-        paddingVertical: 12,
-        borderBottomWidth: 1,
-        borderBottomColor: '#eee',
+        flexDirection: 'row',
+        alignItems: 'center',
+        borderRadius: 10,
+        paddingHorizontal: 10,
+        paddingVertical: 10,
     },
-    darkItem: {
-        borderBottomColor: '#334155',
+    itemBadge: {
+        width: 30,
+        height: 30,
+        borderRadius: 15,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginRight: 10,
     },
-    itemText: { fontSize: 14, fontWeight: '500', color: '#222' },
-    darkItemText: { color: '#F3F4F6' },
-    itemSubtext: { fontSize: 12, color: '#888', marginTop: 2 },
-    darkItemSubtext: { color: '#AFB9C7' },
-    emptyText: { padding: 16, textAlign: 'center', color: '#888' },
-    darkEmptyText: { color: '#AFB9C7' },
+    itemText: {
+        flex: 1,
+        fontSize: 15,
+        fontWeight: '500',
+    },
+    itemTextSelected: {
+        fontWeight: '700',
+    },
+    emptyText: {
+        padding: 16,
+        textAlign: 'center',
+    },
 });

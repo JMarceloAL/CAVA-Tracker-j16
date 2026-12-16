@@ -169,4 +169,92 @@ export const styles = StyleSheet.create({
     darkResponseText: {
         color: '#F3F4F6',
     },
+
+    // ----------------------------------------------------------
+    // Internet | SMS
+    // ----------------------------------------------------------
+
+    channelToggle: {
+        flexDirection: 'row',
+        borderRadius: 12,
+        borderWidth: 1,
+        padding: 4,
+        marginBottom: 12,
+    },
+    channelOption: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+        borderRadius: 9,
+        paddingVertical: 10,
+    },
+    channelOptionText: {
+        fontSize: 14,
+        fontWeight: '700',
+    },
+
+    // ----------------------------------------------------------
+    // Comandos pela internet
+    // ----------------------------------------------------------
+
+    noticeBox: {
+        alignItems: 'center',
+        gap: 12,
+        borderRadius: 14,
+        borderWidth: 1,
+        borderColor: 'transparent',
+        padding: 20,
+        marginTop: 8,
+    },
+    noticeText: {
+        fontSize: 14,
+        lineHeight: 20,
+        textAlign: 'center',
+    },
+    statusRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        marginBottom: 8,
+    },
+    statusText: {
+        flex: 1,
+        fontSize: 14,
+        fontWeight: '600',
+    },
+    metaText: {
+        fontSize: 12,
+        marginTop: 8,
+    },
+    cancelLink: {
+        color: '#D95C5C',
+        fontWeight: '700',
+        fontSize: 13,
+        marginTop: 10,
+    },
+    groupLabel: {
+        fontSize: 12,
+        fontWeight: '700',
+        textTransform: 'uppercase',
+        letterSpacing: 0.4,
+        marginTop: 16,
+        marginBottom: 8,
+    },
+    historyItem: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        paddingVertical: 10,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+    },
+    historyTitle: {
+        fontSize: 14,
+        fontWeight: '600',
+    },
+    historyStatus: {
+        fontSize: 12,
+        fontWeight: '700',
+    },
 });

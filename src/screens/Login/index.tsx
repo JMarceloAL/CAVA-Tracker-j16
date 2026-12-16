@@ -35,8 +35,15 @@ import {
 // Permissões pedidas logo após o login.
 import { requestSmsPermissions } from '../../services/Smsgateway';
 import { requestNotificationPermissions } from '../../services/NotificationService';
+import { debugLog } from '../../utils/debugLog';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { RootStackParamList } from '../../routes/types';
 
-export default function Login({ navigation }: any) {
+type Props = {
+    navigation: NativeStackNavigationProp<RootStackParamList, 'Login'>;
+};
+
+export default function Login({ navigation }: Props) {
     const { isDark, colors } = useTheme();
 
     /*
@@ -65,16 +72,16 @@ export default function Login({ navigation }: any) {
         try {
             await requestSmsPermissions();
         } catch (error) {
-            console.log('⚠️ Permissão de SMS não concedida:', error);
+            debugLog('⚠️ Permissão de SMS não concedida:', error);
         }
 
         try {
             const granted = await requestNotificationPermissions();
             if (!granted) {
-                console.log('⚠️ Permissão de notificação não concedida.');
+                debugLog('⚠️ Permissão de notificação não concedida.');
             }
         } catch (error) {
-            console.log('⚠️ Erro ao pedir permissão de notificação:', error);
+            debugLog('⚠️ Erro ao pedir permissão de notificação:', error);
         }
     }
 

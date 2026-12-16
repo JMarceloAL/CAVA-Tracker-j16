@@ -493,11 +493,6 @@ const TrackerMap = forwardRef<TrackerMapHandle, Props>(
             lastFittedRouteKey.current =
                 routeKey;
 
-            console.log(
-                '[TrackerMap] enquadrando rota:',
-                validRoutePoints.length,
-                'pontos'
-            );
 
             const timer =
                 setTimeout(() => {

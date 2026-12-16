@@ -21,9 +21,11 @@ import { MaterialIcons } from '@expo/vector-icons';
 import ScreenHeader from '../../components/ScreenHeader';
 import TrackerDropdown from '../../components/TrackerDropdown';
 import GeofenceEditorModal from '../../components/GeofenceEditorModal';
+import ApiRequiredNotice from '../../components/ApiRequiredNotice';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useStoredTrackers } from '../../hooks/useStoredTrackers';
 import { getLastLocation } from '../../services/storage/LastlocationStorage';
+import { useApiConfig } from '../../services/storage/apiConfigStorage';
 import {
     createGeofence,
     deleteGeofence,
@@ -80,8 +82,12 @@ export default function AlertsScreen() {
 
     const imei = selectedTracker?.imei ?? null;
 
+    // A configuração entra na dependência: ao configurar (ou trocar) a
+    // API, recarrega.
+    const { config: apiConfig, loaded: apiLoaded } = useApiConfig();
+
     const load = useCallback(async () => {
-        if (!imei) {
+        if (!imei || !apiConfig) {
             setForm(null);
             setGeofences([]);
             return;
@@ -109,7 +115,7 @@ export default function AlertsScreen() {
         } finally {
             setLoading(false);
         }
-    }, [imei]);
+    }, [imei, apiConfig]);
 
     useEffect(() => {
         void load();
@@ -312,11 +318,13 @@ export default function AlertsScreen() {
                 <ScrollView contentContainerStyle={{ padding: 16, paddingTop: 72, paddingBottom: 40 }}>
                     {!selectedTracker ? (
                         <Text style={helpStyle}>Cadastre ou selecione um rastreador.</Text>
+                    ) : apiLoaded && !apiConfig ? (
+                        <ApiRequiredNotice feature="Os alertas e as cercas virtuais" />
                     ) : !imei ? (
                         <Text style={helpStyle}>
                             Este rastreador não tem IMEI cadastrado — os alertas dependem do servidor.
                         </Text>
-                    ) : loading ? (
+                    ) : loading || !apiLoaded ? (
                         <ActivityIndicator style={{ marginTop: 24 }} color={colors.primary} />
                     ) : loadError || !form ? (
                         <View style={{ alignItems: 'center', marginTop: 24 }}>

@@ -6,11 +6,12 @@ import React from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
+import type { DrawerScreenNavigation } from '../../routes/types';
 
 import { useTheme } from '../../contexts/ThemeContext';
 
 export default function ScreenHeader({ title }: { title: string }) {
-    const navigation = useNavigation<any>();
+    const navigation = useNavigation<DrawerScreenNavigation>();
     const { colors } = useTheme();
 
     return (

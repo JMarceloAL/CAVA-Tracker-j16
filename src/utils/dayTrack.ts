@@ -7,7 +7,7 @@
 // TODAS as posições válidas do dia, inclusive as que chegaram atrasadas
 // (buffer do rastreador ao voltar o sinal).
 
-import type { ApiDayPosition } from '../services/TrackerApiService';
+import type { ApiDayPosition, ApiRoutePoint } from '../services/TrackerApiService';
 import type { TrackerLocation } from '../types/Tracker';
 
 // Brasília: UTC-3, sem horário de verão (igual ao servidor).
@@ -109,8 +109,11 @@ export function summarizeDay(points: ApiDayPosition[]): DaySummary {
     };
 }
 
-/** Pontos no formato do mapa (TrackerMap), reduzidos se forem muitos. */
-export function toMapPoints(points: ApiDayPosition[]): TrackerLocation[] {
+/**
+ * Pontos no formato do mapa (TrackerMap), reduzidos se forem muitos —
+ * posições do dia ou pontos de uma rota.
+ */
+export function toMapPoints(points: ApiRoutePoint[]): TrackerLocation[] {
     const step = Math.max(1, Math.ceil(points.length / MAX_MAP_POINTS));
 
     const selected = points.filter(

@@ -5,13 +5,11 @@
 // Recarrega sempre que a tela ganha foco.
 
 import { useCallback, useState } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getTrackers } from '../services/storage/trackerStorage';
 import { useFocusEffect } from '@react-navigation/native';
 
 import { useTrackerSelection } from '../contexts/TrackerSelectionContext';
 import type { Tracker } from '../types/Tracker';
-
-const STORAGE_KEY = '@cavalleta:trackers';
 
 export function useStoredTrackers() {
     const { setSelectedTrackerId, resolveSelectedTracker } = useTrackerSelection();
@@ -21,8 +19,7 @@ export function useStoredTrackers() {
 
     const load = useCallback(async () => {
         try {
-            const stored = await AsyncStorage.getItem(STORAGE_KEY);
-            const list: Tracker[] = stored ? JSON.parse(stored) : [];
+            const list = await getTrackers();
 
             setTrackers(list);
 
@@ -49,5 +46,5 @@ export function useStoredTrackers() {
         setSelectedTrackerId(tracker.id);
     }, [setSelectedTrackerId]);
 
-    return { trackers, selectedTracker, selectTracker };
+    return { trackers, selectedTracker, selectTracker, reload: load };
 }

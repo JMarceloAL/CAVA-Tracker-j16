@@ -4,11 +4,12 @@ import { View, Text, TouchableOpacity, Linking, ScrollView } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
+import type { DrawerScreenNavigation } from '../../routes/types';
 import { useTheme } from '../../contexts/ThemeContext';
 import { styles } from './styles';
 import { APP_GREEN } from '../../theme/colors';
 
-const REPO_URL = 'https://github.com/JMarceloAL/Cavalleta-Tracker-j16';
+const REPO_URL = 'https://github.com/JMarceloAL/CAVA-Tracker-j16';
 
 const FEATURES = [
     {
@@ -44,7 +45,7 @@ const FEATURES = [
 ] as const;
 
 export default function InfoScreen() {
-    const navigation = useNavigation<any>();
+    const navigation = useNavigation<DrawerScreenNavigation<'Info'>>();
     const { isDark, colors } = useTheme();
 
     const containerStyle = [styles.container, isDark && styles.darkContainer];

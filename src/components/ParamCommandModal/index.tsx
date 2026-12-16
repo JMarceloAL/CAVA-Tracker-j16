@@ -13,7 +13,23 @@ export type Field = {
     placeholder?: string;
     keyboardType?: 'default' | 'numeric' | 'phone-pad';
     optional?: boolean; // campos marcados como optional não bloqueiam o envio
+    // Valor já preenchido ao abrir; com ele, o rótulo aparece acima do
+    // campo (o placeholder sumiria atrás do valor).
+    defaultValue?: string;
+    hint?: string; // texto de ajuda abaixo do campo
 };
+
+function initialValues(fields: Field[]): Record<string, string> {
+    const values: Record<string, string> = {};
+
+    for (const field of fields) {
+        if (field.defaultValue !== undefined) {
+            values[field.key] = field.defaultValue;
+        }
+    }
+
+    return values;
+}
 
 type Props = {
     visible: boolean;
@@ -29,9 +45,9 @@ export default function ParamCommandModal({ visible, title, fields, onClose, onS
 
     useEffect(() => {
         if (visible) {
-            setValues({});
+            setValues(initialValues(fields));
         }
-    }, [visible]);
+    }, [visible, fields]);
 
     function handleChange(key: string, value: string) {
         setValues(prev => ({ ...prev, [key]: value }));
@@ -54,6 +70,8 @@ export default function ParamCommandModal({ visible, title, fields, onClose, onS
     const containerStyle = [styles.container, isDark && styles.darkContainer];
     const titleStyle = [styles.title, isDark && styles.darkTitle];
     const inputStyle = [styles.input, isDark && styles.darkInput];
+    const labelStyle = [styles.label, isDark && styles.darkLabel];
+    const hintStyle = [styles.hint, isDark && styles.darkHint];
     const cancelTextStyle = [styles.cancelButtonText, isDark && styles.darkCancelButtonText];
 
     return (
@@ -63,15 +81,22 @@ export default function ParamCommandModal({ visible, title, fields, onClose, onS
                     <Text style={titleStyle}>{title}</Text>
 
                     {fields.map(field => (
-                        <TextInput
-                            key={field.key}
-                            placeholder={field.label + (field.optional ? ' (opcional)' : '') + (field.placeholder ? ` — ${field.placeholder}` : '')}
-                            placeholderTextColor={isDark ? '#AFB9C7' : '#8E8E93'}
-                            keyboardType={field.keyboardType ?? 'default'}
-                            value={values[field.key] ?? ''}
-                            onChangeText={(text) => handleChange(field.key, text)}
-                            style={inputStyle}
-                        />
+                        <View key={field.key}>
+                            {field.defaultValue !== undefined && (
+                                <Text style={labelStyle}>{field.label}</Text>
+                            )}
+
+                            <TextInput
+                                placeholder={field.label + (field.optional ? ' (opcional)' : '') + (field.placeholder ? ` — ${field.placeholder}` : '')}
+                                placeholderTextColor={isDark ? '#AFB9C7' : '#8E8E93'}
+                                keyboardType={field.keyboardType ?? 'default'}
+                                value={values[field.key] ?? ''}
+                                onChangeText={(text) => handleChange(field.key, text)}
+                                style={inputStyle}
+                            />
+
+                            {field.hint ? <Text style={hintStyle}>{field.hint}</Text> : null}
+                        </View>
                     ))}
 
                     <TouchableOpacity style={styles.primaryButton} onPress={handleSubmit}>

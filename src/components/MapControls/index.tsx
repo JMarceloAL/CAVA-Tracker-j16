@@ -16,8 +16,6 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { styles } from './styles';
 
 type Props = {
-    onOpenExternalMap: () => void;
-
     onShowLastLocation: () => void;
 
     onRequestSmsLocation: () => void;
@@ -51,20 +49,9 @@ type Props = {
     checkingVigilante?: boolean;
 
     vigilanteDisabled?: boolean;
-
-    // ============================================================
-    // VIAGEM (Tempo real com o rastreador em movimento)
-    // ============================================================
-
-    /** Já formatados pela tela do mapa; null esconde a faixa. */
-    tripInfo?: {
-        speed: string;
-        distance: string;
-    } | null;
 };
 
 export default function MapControls({
-    onOpenExternalMap,
     onShowLastLocation,
     onRequestSmsLocation,
     smsLoading,
@@ -79,192 +66,171 @@ export default function MapControls({
     checkingVigilante = false,
     vigilanteDisabled = false,
 
-    tripInfo = null,
 }: Props) {
     const { colors } = useTheme();
 
     const primaryButtonStyle = { backgroundColor: colors.primary };
 
     return (
-        <View style={styles.container}>
-            {/* ==================================================
-                TEMPO REAL
-            ================================================== */}
+        <View style={styles.container} pointerEvents="box-none">
+            <View style={styles.row} pointerEvents="box-none">
+                <View style={styles.group}>
+                    {/* ==================================================
+                        HISTÓRICO
+                    ================================================== */}
 
-            <View style={styles.switchWrapper}>
-                <Ionicons
-                    name="radio-outline"
-                    size={25}
-                    color={
-                        realTimeEnabled
-                            ? colors.primary
-                            : '#999'
-                    }
-                    style={styles.signalIcon}
-                />
-
-                {checkingRealTime ? (
-                    <ActivityIndicator
-                        size="small"
-                        color={colors.primary}
-                        style={styles.switch}
-                    />
-                ) : (
-                    <Switch
-                        style={styles.switch}
-                        value={
-                            realTimeEnabled
+                    <TouchableOpacity
+                        style={[styles.his, primaryButtonStyle]}
+                        onPress={
+                            onShowLastLocation
                         }
-                        onValueChange={
-                            onToggleRealTime
+                        activeOpacity={0.8}
+                    >
+                        <Octicons
+                            name="history"
+                            size={24}
+                            color="white"
+                        />
+                    </TouchableOpacity>
+
+                    {/* ==================================================
+                        SMS / LOCALIZAÇÃO
+                    ================================================== */}
+
+                    <TouchableOpacity
+                        style={[styles.sms, primaryButtonStyle]}
+                        onPress={
+                            onRequestSmsLocation
                         }
-                        disabled={
-                            checkingRealTime ||
-                            realTimeDisabled
-                        }
-                    />
-                )}
-            </View>
-
-            {/* ==================================================
-                MODO VIGILANTE
-            ================================================== */}
-
-            <View
-                style={
-                    styles.vigilanteSwitchWrapper
-                }
-            >
-                <Ionicons
-                    name="shield-checkmark-outline"
-                    size={25}
-                    color={
-                        vigilanteEnabled
-                            ? colors.primary
-                            : '#999'
-                    }
-                    style={styles.signalIcon}
-                />
-
-                {checkingVigilante ? (
-                    <ActivityIndicator
-                        size="small"
-                        color={colors.primary}
-                        style={styles.switch}
-                    />
-                ) : (
-                    <Switch
-                        style={styles.switch}
-                        value={
-                            vigilanteEnabled
-                        }
-                        onValueChange={
-                            onToggleVigilante
-                        }
-                        disabled={
-                            checkingVigilante ||
-                            vigilanteDisabled
-                        }
-                    />
-                )}
-            </View>
-
-            {/* ==================================================
-                VIAGEM: logo abaixo de Tempo real e Vigilante
-                ● Em movimento | 23 km/h | 230 m
-            ================================================== */}
-
-            {tripInfo && (
-                <View
-                    style={[
-                        styles.tripBar,
-                        { backgroundColor: colors.surface, borderColor: colors.border },
-                    ]}
-                >
-                    <View style={[styles.tripDot, { backgroundColor: colors.primary }]} />
-                    <Text style={[styles.tripStatus, { color: colors.primary }]}>
-                        Em movimento
-                    </Text>
-
-                    <View style={[styles.tripDivider, { backgroundColor: colors.border }]} />
-
-                    <Text style={[styles.tripValue, { color: colors.text }]}>
-                        {tripInfo.speed}
-                    </Text>
-
-                    <View style={[styles.tripDivider, { backgroundColor: colors.border }]} />
-
-                    <Text style={[styles.tripValue, { color: colors.text }]}>
-                        {tripInfo.distance}
-                    </Text>
+                        activeOpacity={0.8}
+                        disabled={smsLoading}
+                    >
+                        {smsLoading ? (
+                            <ActivityIndicator
+                                size="small"
+                                color="#fff"
+                            />
+                        ) : (
+                            <FontAwesome
+                                name="map-marker"
+                                size={24}
+                                color="white"
+                            />
+                        )}
+                    </TouchableOpacity>
                 </View>
-            )}
 
-            {/* ==================================================
-                HISTÓRICO
-            ================================================== */}
+                <View style={styles.group}>
+                    {/* ==================================================
+                        MODO VIGILANTE
+                    ================================================== */}
 
-            <TouchableOpacity
-                style={[styles.his, primaryButtonStyle]}
-                onPress={
-                    onShowLastLocation
-                }
-                activeOpacity={0.8}
-            >
-                <Octicons
-                    name="history"
-                    size={24}
-                    color="white"
-                />
-            </TouchableOpacity>
+                    <View
+                        style={
+                            styles.vigilanteSwitchWrapper
+                        }
+                    >
+                        <Ionicons
+                            name="shield-checkmark-outline"
+                            size={25}
+                            color={
+                                vigilanteEnabled
+                                    ? colors.primary
+                                    : '#999'
+                            }
+                            style={styles.signalIcon}
+                        />
 
-            {/* ==================================================
-                SMS / LOCALIZAÇÃO
-            ================================================== */}
+                        {checkingVigilante ? (
+                            <ActivityIndicator
+                                size="small"
+                                color={colors.primary}
+                                style={styles.switch}
+                            />
+                        ) : (
+                            <Switch
+                                style={styles.switch}
+                                value={
+                                    vigilanteEnabled
+                                }
+                                onValueChange={
+                                    onToggleVigilante
+                                }
+                                disabled={
+                                    checkingVigilante ||
+                                    vigilanteDisabled
+                                }
+                            />
+                        )}
+                    </View>
 
-            <TouchableOpacity
-                style={[styles.sms, primaryButtonStyle]}
-                onPress={
-                    onRequestSmsLocation
-                }
-                activeOpacity={0.8}
-                disabled={smsLoading}
-            >
-                {smsLoading ? (
-                    <ActivityIndicator
-                        size="small"
-                        color="#fff"
-                    />
-                ) : (
-                    <FontAwesome
-                        name="map-marker"
-                        size={24}
-                        color="white"
-                    />
-                )}
-            </TouchableOpacity>
+                    {/* ==================================================
+                        TEMPO REAL
+                    ================================================== */}
 
-            {/* ==================================================
-                MAPA EXTERNO
-            ================================================== */}
+                    <View style={styles.switchWrapper}>
+                        <Ionicons
+                            name="radio-outline"
+                            size={25}
+                            color={
+                                realTimeEnabled
+                                    ? colors.primary
+                                    : '#999'
+                            }
+                            style={styles.signalIcon}
+                        />
 
-            <TouchableOpacity
-                style={[styles.fab, primaryButtonStyle]}
-                onPress={
-                    onOpenExternalMap
-                }
-                activeOpacity={0.8}
-            >
-                <Ionicons
-                    name="paper-plane"
-                    size={24}
-                    color="white"
-                    style={{
-                        marginRight: 2,
-                        marginTop: 3,
-                    }}
-                />
-            </TouchableOpacity>
+                        {checkingRealTime ? (
+                            <ActivityIndicator
+                                size="small"
+                                color={colors.primary}
+                                style={styles.switch}
+                            />
+                        ) : (
+                            <Switch
+                                style={styles.switch}
+                                value={
+                                    realTimeEnabled
+                                }
+                                onValueChange={
+                                    onToggleRealTime
+                                }
+                                disabled={
+                                    checkingRealTime ||
+                                    realTimeDisabled
+                                }
+                            />
+                        )}
+                    </View>
+                </View>
+            </View>
         </View>
+    );
+}
+
+/**
+ * Botão "abrir no mapa externo", no canto de baixo do mapa. Fica fora do
+ * MapControls para subir junto com a barra de informações do rastreador.
+ */
+export function ExternalMapButton({ onPress }: { onPress: () => void }) {
+    const { colors } = useTheme();
+
+    return (
+        <TouchableOpacity
+            style={[styles.fab, { backgroundColor: colors.primary }]}
+            onPress={onPress}
+            activeOpacity={0.8}
+            accessibilityLabel="Abrir no mapa externo"
+        >
+            <Ionicons
+                name="paper-plane"
+                size={24}
+                color="white"
+                style={{
+                    marginRight: 2,
+                    marginTop: 3,
+                }}
+            />
+        </TouchableOpacity>
     );
 }

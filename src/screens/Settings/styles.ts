@@ -152,6 +152,57 @@ export const styles = StyleSheet.create({
         fontSize: 16,
         fontWeight: 'bold',
     },
+    qrButton: {
+        flexDirection: 'row',
+        gap: 8,
+    },
+    secondaryButton: {
+        height: 46,
+        borderRadius: 10,
+        borderWidth: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginTop: 10,
+    },
+    secondaryButtonText: {
+        fontSize: 15,
+        fontWeight: '700',
+    },
+
+    // Formulário da API
+    inputHint: {
+        fontSize: 12,
+        marginTop: -6,
+        marginBottom: 12,
+    },
+    securityNote: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 8,
+        borderWidth: 1,
+        borderRadius: 10,
+        padding: 10,
+        marginTop: -4,
+        marginBottom: 14,
+    },
+    securityNoteText: {
+        flex: 1,
+        fontSize: 12,
+        lineHeight: 17,
+    },
+    apiResult: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        borderWidth: 1,
+        borderRadius: 10,
+        padding: 10,
+        marginBottom: 12,
+    },
+    apiResultText: {
+        flex: 1,
+        fontSize: 13,
+        marginLeft: 8,
+    },
 
     // Sair
     logoutButton: {

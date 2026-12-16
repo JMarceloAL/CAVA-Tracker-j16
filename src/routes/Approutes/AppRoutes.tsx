@@ -15,9 +15,10 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import Login from '../../screens/Login';
 
 import DrawerNavigator from '../DrawerNavigator/DrawerNavigator';
+import type { RootStackParamList } from '../types';
 
 // Cria o Stack Navigator.
-const Stack = createNativeStackNavigator();
+const Stack = createNativeStackNavigator<RootStackParamList>();
 
 export default function AppRoutes() {
 

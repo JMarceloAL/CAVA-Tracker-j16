@@ -1,28 +1,56 @@
 // mapcontrols styles.ts
 import { StyleSheet } from 'react-native';
 
+// Controles do topo do mapa, abaixo do seletor de rastreador
+// (TrackerDropdown: top 10, ~54 de altura) com 12 de folga. Ancorados no
+// topo e nas laterais, ficam no mesmo lugar em qualquer tamanho de tela
+// — a barra de informações do rastreador ocupa a parte de baixo.
+export const CONTROLS_TOP = 76;
+
+/** Onde terminam os controles do topo. */
+export const CONTROLS_BOTTOM = CONTROLS_TOP + 46;
+
+const floating = {
+    elevation: 3,
+    shadowColor: '#000',
+    shadowOpacity: 0.12,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+} as const;
+
 export const styles = StyleSheet.create({
 
     container: {
         position: 'absolute',
-        right: 12,
-        bottom: 18,
-        alignItems: 'flex-start',
+        top: CONTROLS_TOP,
+        left: 12,
+        right: 10,
     },
+    row: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        rowGap: 8,
+    },
+    group: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
+
+    // Botão do mapa externo: canto de baixo à esquerda (sobe junto com a
+    // barra de informações; a tela do mapa posiciona o conjunto).
     fab: {
         width: 46,
         height: 46,
         borderRadius: 16,
         justifyContent: 'center',
         alignItems: 'center',
-        elevation: 3,
-        shadowColor: '#000',
-        shadowOpacity: 0.12,
-        shadowRadius: 6,
-        shadowOffset: { width: 0, height: 2 },
+        ...floating,
         position: 'absolute',
-        bottom: 10,
-        right: 345,
+        bottom: 25,
+        left: 16,
     },
     his: {
         width: 46,
@@ -30,14 +58,7 @@ export const styles = StyleSheet.create({
         borderRadius: 16,
         justifyContent: 'center',
         alignItems: 'center',
-        elevation: 3,
-        shadowColor: '#000',
-        shadowOpacity: 0.12,
-        shadowRadius: 6,
-        shadowOffset: { width: 0, height: 2 },
-        position: 'absolute',
-        bottom: 615,
-        right: 345,
+        ...floating,
     },
     sms: {
         width: 46,
@@ -45,14 +66,7 @@ export const styles = StyleSheet.create({
         borderRadius: 16,
         justifyContent: 'center',
         alignItems: 'center',
-        elevation: 3,
-        shadowColor: '#000',
-        shadowOpacity: 0.12,
-        shadowRadius: 6,
-        shadowOffset: { width: 0, height: 2 },
-        position: 'absolute',
-        bottom: 615,
-        right: 291,
+        ...floating,
     },
 
     // ============================================================
@@ -70,14 +84,8 @@ export const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        elevation: 3,
-        shadowColor: '#000',
+        ...floating,
         shadowOpacity: 0.08,
-        shadowRadius: 6,
-        shadowOffset: { width: 0, height: 2 },
-        position: 'absolute',
-        bottom: 615,
-        right: 10,
     },
 
     // ============================================================
@@ -95,54 +103,9 @@ export const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        elevation: 3,
-        shadowColor: '#000',
+        ...floating,
         shadowOpacity: 0.08,
-        shadowRadius: 6,
-        shadowOffset: { width: 0, height: 2 },
-        position: 'absolute',
-        bottom: 615,
-        right: 126,
-    },
-
-    // ============================================================
-    // VIAGEM — faixa logo abaixo dos switches (que ficam em
-    // bottom 615, altura 46): 615 - 8 de espaço - 36 de altura.
-    // ============================================================
-    tripBar: {
-        height: 36,
-        borderRadius: 18,
-        borderWidth: 1,
-        paddingHorizontal: 12,
-        flexDirection: 'row',
-        alignItems: 'center',
-        elevation: 3,
-        shadowColor: '#000',
-        shadowOpacity: 0.08,
-        shadowRadius: 6,
-        shadowOffset: { width: 0, height: 2 },
-        position: 'absolute',
-        bottom: 571,
-        right: 10,
-    },
-    tripDot: {
-        width: 8,
-        height: 8,
-        borderRadius: 4,
-        marginRight: 6,
-    },
-    tripStatus: {
-        fontSize: 13,
-        fontWeight: '700',
-    },
-    tripDivider: {
-        width: 1,
-        height: 18,
-        marginHorizontal: 10,
-    },
-    tripValue: {
-        fontSize: 15,
-        fontWeight: 'bold',
+        marginLeft: 2,
     },
 
     signalIcon: {

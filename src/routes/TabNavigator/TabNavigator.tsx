@@ -12,11 +12,12 @@ import SmsScreen from '../../screens/SMS';
 import History from '../../screens/History';
 import { useTheme } from '../../contexts/ThemeContext';
 import { APP_GREEN } from '../../theme/colors';
+import type { DrawerScreenNavigation, TabParamList } from '../types';
 
-const Tab = createMaterialTopTabNavigator();
+const Tab = createMaterialTopTabNavigator<TabParamList>();
 
 export default function BottomTabs() {
-    const navigation = useNavigation<any>();
+    const navigation = useNavigation<DrawerScreenNavigation<'Início'>>();
     const { isDark, colors } = useTheme();
 
     const headerStyle = [styles.header, isDark && styles.darkHeader];
@@ -92,7 +93,7 @@ export default function BottomTabs() {
                         name="SmsScreen"
                         component={SmsScreen}
                         options={{
-                            title: 'SMS',
+                            title: 'Comandos',
                             tabBarIcon: ({ color, focused }) => (
                                 <MaterialIcons name="sms" color={color} size={focused ? 24 : 22} />
                             ),

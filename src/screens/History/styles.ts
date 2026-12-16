@@ -379,14 +379,33 @@ export const styles = StyleSheet.create({
     },
 
     // ------------------------------------------------------------
-    // ABA "DIA" (trajeto do dia)
+    // BARRA DO DIA (topo, vale para todas as abas) E ABA RESUMO
     // ------------------------------------------------------------
 
     dayNav: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
+        gap: 8,
         marginBottom: 14,
+    },
+
+    dateBarLabel: {
+        flex: 1,
+        alignItems: 'center',
+    },
+
+    todayButton: {
+        height: 44,
+        paddingHorizontal: 12,
+        borderRadius: 10,
+        borderWidth: 1,
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+
+    todayButtonText: {
+        fontSize: 14,
+        fontWeight: '700',
     },
 
     dayNavButton: {

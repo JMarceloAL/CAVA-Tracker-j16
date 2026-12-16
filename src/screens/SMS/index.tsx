@@ -7,9 +7,11 @@ import {
     TouchableOpacity,
     ActivityIndicator,
     Alert,
+    Linking,
 } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getTrackers } from '../../services/storage/trackerStorage';
+import type { TabScreenNavigation } from '../../routes/types';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import TrackerDropdown from '../../components/TrackerDropdown';
 import { RotatingChevron } from '../../components/AnimatedDropdown';
@@ -29,9 +31,8 @@ import {
 } from '../../services/CommandCatalog';
 import type { StatusCommand, ParamCommand } from '../../services/CommandCatalog';
 import type { Tracker } from '../../types/Tracker';
+import InternetCommands from './InternetCommands';
 import { styles } from './styles';
-
-const STORAGE_KEY = '@cavalleta:trackers';
 
 /**
  * Extraído como type alias porque `useState<(() => void) | null>`
@@ -40,8 +41,16 @@ const STORAGE_KEY = '@cavalleta:trackers';
  */
 type PendingAction = (() => void) | null;
 
+/** Por onde o comando vai: pelo servidor (internet) ou SMS direto ao chip. */
+type Channel = 'internet' | 'sms';
+
+const CHANNELS: { id: Channel; label: string; icon: keyof typeof MaterialIcons.glyphMap }[] = [
+    { id: 'internet', label: 'Internet', icon: 'cloud' },
+    { id: 'sms', label: 'SMS', icon: 'sms' },
+];
+
 export default function SmsScreen() {
-    const navigation = useNavigation<any>();
+    const navigation = useNavigation<TabScreenNavigation<'SmsScreen'>>();
     const { getService } = useTrackerServiceProvider();
     const { isDark, colors } = useTheme();
     const { selectedTrackerId, setSelectedTrackerId, resolveSelectedTracker } = useTrackerSelection();
@@ -51,6 +60,7 @@ export default function SmsScreen() {
     const [loadingCommandId, setLoadingCommandId] = useState<string | null>(null);
     const [response, setResponse] = useState<{ command: string; text: string } | null>(null);
     const [activeParamCommand, setActiveParamCommand] = useState<ParamCommand | null>(null);
+    const [channel, setChannel] = useState<Channel>('internet');
 
     /**
      * ========================================================
@@ -70,8 +80,7 @@ export default function SmsScreen() {
 
     const loadTrackers = useCallback(async () => {
         try {
-            const stored = await AsyncStorage.getItem(STORAGE_KEY);
-            const list: Tracker[] = stored ? JSON.parse(stored) : [];
+            const list = await getTrackers();
             setTrackers(list);
 
             const preferred = resolveSelectedTracker(list);
@@ -122,6 +131,26 @@ export default function SmsScreen() {
             return;
         }
 
+        if (!selectedTracker.phone) {
+            const trackerId = selectedTracker.id;
+
+            Alert.alert(
+                'Número do chip necessário',
+                'Este rastreador não possui o número do chip cadastrado. Cadastre o número para enviar comandos SMS.',
+                [
+                    { text: 'Cancelar', style: 'cancel' },
+                    {
+                        text: 'Editar rastreador',
+                        onPress: () =>
+                            navigation.navigate('HomeScreen', {
+                                editTrackerId: trackerId,
+                            }),
+                    },
+                ]
+            );
+            return;
+        }
+
         setLoadingCommandId(commandId);
         setResponse(null);
 
@@ -135,6 +164,16 @@ export default function SmsScreen() {
                 text: formatResponse(parsed),
             });
         } catch (error: any) {
+            // Dois chips com o SMS em "Perguntar sempre": o Android não
+            // deixa o app escolher; a pessoa precisa definir o chip.
+            if (error?.code === 'ERR_SMS_NO_SIM') {
+                Alert.alert('Escolha o chip do SMS', error.message, [
+                    { text: 'Agora não', style: 'cancel' },
+                    { text: 'Abrir configurações', onPress: openSimSettings },
+                ]);
+                return;
+            }
+
             Alert.alert(
                 'Erro ao executar comando',
                 error instanceof Error ? error.message : 'Erro desconhecido'
@@ -142,6 +181,14 @@ export default function SmsScreen() {
         } finally {
             setLoadingCommandId(null);
         }
+    }
+
+    function openSimSettings() {
+        // "Rede e internet", onde fica a escolha do chip para SMS. Se o
+        // aparelho não tiver essa tela, abre as configurações do app.
+        Linking.sendIntent('android.settings.WIRELESS_SETTINGS').catch(() =>
+            Linking.openSettings()
+        );
     }
 
     function handleStatusCommandPress(cmd: StatusCommand) {
@@ -272,99 +319,67 @@ export default function SmsScreen() {
             />
 
             <ScrollView contentContainerStyle={styles.scrollContent}>
-                {response && (
-                    <View style={responseBoxStyle}>
-                        <View style={styles.responseHeader}>
-                            <MaterialIcons name="check-circle" size={16} color={colors.primary} />
-                            <Text style={responseCommandStyle}>Comando: {response.command}</Text>
-                        </View>
-                        <Text style={responseTextStyle}>{response.text}</Text>
-                    </View>
-                )}
-
-                <CollapsibleSection title="Status" defaultOpen>
-                    <View style={styles.list}>
-                        {STATUS_COMMANDS.map(cmd => (
-                            <TouchableOpacity
-                                key={cmd.id}
-                                style={[
-                                    styles.listButton,
-                                    cmd.destructive ? destructiveActionStyle : primaryActionStyle,
-                                ]}
-                                onPress={() => handleStatusCommandPress(cmd)}
-                                disabled={loadingCommandId !== null}
-                                activeOpacity={0.85}
-                            >
-                                {loadingCommandId === cmd.id ? (
-                                    <ActivityIndicator size="small" color="#fff" />
-                                ) : (
-                                    <Text style={styles.buttonText}>{cmd.label}</Text>
-                                )}
-                            </TouchableOpacity>
-                        ))}
-                    </View>
-                </CollapsibleSection>
-
-                {/* ==================================================
-                    PARÂMETROS — SEÇÃO PROTEGIDA
-                    (open/close controlado manualmente, tranca
-                    de novo toda vez que é fechada)
-                ================================================== */}
                 <View
                     style={[
-                        styles.protectedSectionContainer,
-                        {
-                            backgroundColor: colors.surfaceAlt,
-                            borderColor: colors.border,
-                        },
+                        styles.channelToggle,
+                        { backgroundColor: colors.surface, borderColor: colors.border },
                     ]}
                 >
-                    <TouchableOpacity
-                        style={styles.protectedSectionHeader}
-                        onPress={handleToggleParametros}
-                        activeOpacity={0.8}
-                    >
-                        <View style={styles.protectedSectionHeaderTitleGroup}>
-                            <Text
+                    {CHANNELS.map(option => {
+                        const active = channel === option.id;
+
+                        return (
+                            <TouchableOpacity
+                                key={option.id}
                                 style={[
-                                    styles.protectedSectionHeaderText,
-                                    { color: colors.text },
+                                    styles.channelOption,
+                                    active && { backgroundColor: colors.primary },
                                 ]}
+                                onPress={() => setChannel(option.id)}
+                                activeOpacity={0.85}
                             >
-                                Parâmetros
-                            </Text>
+                                <MaterialIcons
+                                    name={option.icon}
+                                    size={18}
+                                    color={active ? '#FFFFFF' : colors.textMuted}
+                                />
+                                <Text
+                                    style={[
+                                        styles.channelOptionText,
+                                        { color: active ? '#FFFFFF' : colors.textMuted },
+                                    ]}
+                                >
+                                    {option.label}
+                                </Text>
+                            </TouchableOpacity>
+                        );
+                    })}
+                </View>
 
-                            <MaterialIcons
-                                name={parametrosOpen ? 'lock-open' : 'lock-outline'}
-                                size={16}
-                                color={colors.textMuted}
-                                style={styles.protectedSectionLockIcon}
-                            />
-                        </View>
+                {channel === 'internet' ? (
+                    <InternetCommands tracker={selectedTracker} />
+                ) : (
+                    <>
+                        {response && (
+                            <View style={responseBoxStyle}>
+                                <View style={styles.responseHeader}>
+                                    <MaterialIcons name="check-circle" size={16} color={colors.primary} />
+                                    <Text style={responseCommandStyle}>Comando: {response.command}</Text>
+                                </View>
+                                <Text style={responseTextStyle}>{response.text}</Text>
+                            </View>
+                        )}
 
-                        <RotatingChevron open={parametrosOpen}>
-                            <Text
-                                style={[
-                                    styles.protectedSectionChevron,
-                                    { color: colors.textMuted },
-                                ]}
-                            >
-                                ▼
-                            </Text>
-                        </RotatingChevron>
-                    </TouchableOpacity>
-
-                    <Collapsible open={parametrosOpen}>
-                        <View style={styles.protectedSectionContent}>
+                        <CollapsibleSection title="Consultas" defaultOpen>
                             <View style={styles.list}>
-                                {/* Comandos protegidos (sem o format, que vai por último) */}
-                                {PROTECTED_STATUS_COMMANDS.map(cmd => (
+                                {STATUS_COMMANDS.map(cmd => (
                                     <TouchableOpacity
                                         key={cmd.id}
-                                        style={[styles.listButton, primaryActionStyle]}
-                                        onPress={() =>
-                                            handleProtectedStatusCommandPress(cmd)
-                                        }
+                                        style={[
+                                            styles.listButton,
+                                            cmd.destructive ? destructiveActionStyle : primaryActionStyle,
+                                        ]}
+                                        onPress={() => handleStatusCommandPress(cmd)}
                                         disabled={loadingCommandId !== null}
                                         activeOpacity={0.85}
                                     >
@@ -375,44 +390,119 @@ export default function SmsScreen() {
                                         )}
                                     </TouchableOpacity>
                                 ))}
-
-                                {/* Comandos de configuração (com campos) */}
-                                {PARAM_COMMANDS.map(cmd => (
-                                    <TouchableOpacity
-                                        key={cmd.id}
-                                        style={[styles.listButton, primaryActionStyle]}
-                                        onPress={() => handleParamCommandPress(cmd)}
-                                        disabled={loadingCommandId !== null}
-                                        activeOpacity={0.85}
-                                    >
-                                        <Text style={styles.buttonText}>{cmd.label}</Text>
-                                    </TouchableOpacity>
-                                ))}
-
-                                {/* Restaurar Padrão de Fábrica — sempre por último */}
-                                <TouchableOpacity
-                                    key={RESTORE_FACTORY_COMMAND.id}
-                                    style={[styles.listButton, destructiveActionStyle]}
-                                    onPress={() =>
-                                        handleProtectedStatusCommandPress(
-                                            RESTORE_FACTORY_COMMAND
-                                        )
-                                    }
-                                    disabled={loadingCommandId !== null}
-                                    activeOpacity={0.85}
-                                >
-                                    {loadingCommandId === RESTORE_FACTORY_COMMAND.id ? (
-                                        <ActivityIndicator size="small" color="#fff" />
-                                    ) : (
-                                        <Text style={styles.buttonText}>
-                                            {RESTORE_FACTORY_COMMAND.label}
-                                        </Text>
-                                    )}
-                                </TouchableOpacity>
                             </View>
+                        </CollapsibleSection>
+
+                        {/* ==================================================
+                            PARÂMETROS — SEÇÃO PROTEGIDA
+                            (open/close controlado manualmente, tranca
+                            de novo toda vez que é fechada)
+                        ================================================== */}
+                        <View
+                            style={[
+                                styles.protectedSectionContainer,
+                                {
+                                    backgroundColor: colors.surfaceAlt,
+                                    borderColor: colors.border,
+                                },
+                            ]}
+                        >
+                            <TouchableOpacity
+                                style={styles.protectedSectionHeader}
+                                onPress={handleToggleParametros}
+                                activeOpacity={0.8}
+                            >
+                                <View style={styles.protectedSectionHeaderTitleGroup}>
+                                    <Text
+                                        style={[
+                                            styles.protectedSectionHeaderText,
+                                            { color: colors.text },
+                                        ]}
+                                    >
+                                        Parâmetros
+                                    </Text>
+
+                                    <MaterialIcons
+                                        name={parametrosOpen ? 'lock-open' : 'lock-outline'}
+                                        size={16}
+                                        color={colors.textMuted}
+                                        style={styles.protectedSectionLockIcon}
+                                    />
+                                </View>
+
+                                <RotatingChevron open={parametrosOpen}>
+                                    <Text
+                                        style={[
+                                            styles.protectedSectionChevron,
+                                            { color: colors.textMuted },
+                                        ]}
+                                    >
+                                        ▼
+                                    </Text>
+                                </RotatingChevron>
+                            </TouchableOpacity>
+
+                            <Collapsible open={parametrosOpen}>
+                                <View style={styles.protectedSectionContent}>
+                                    <View style={styles.list}>
+                                        {/* Comandos protegidos (sem o format, que vai por último) */}
+                                        {PROTECTED_STATUS_COMMANDS.map(cmd => (
+                                            <TouchableOpacity
+                                                key={cmd.id}
+                                                style={[styles.listButton, primaryActionStyle]}
+                                                onPress={() =>
+                                                    handleProtectedStatusCommandPress(cmd)
+                                                }
+                                                disabled={loadingCommandId !== null}
+                                                activeOpacity={0.85}
+                                            >
+                                                {loadingCommandId === cmd.id ? (
+                                                    <ActivityIndicator size="small" color="#fff" />
+                                                ) : (
+                                                    <Text style={styles.buttonText}>{cmd.label}</Text>
+                                                )}
+                                            </TouchableOpacity>
+                                        ))}
+
+                                        {/* Comandos de configuração (com campos) */}
+                                        {PARAM_COMMANDS.map(cmd => (
+                                            <TouchableOpacity
+                                                key={cmd.id}
+                                                style={[styles.listButton, primaryActionStyle]}
+                                                onPress={() => handleParamCommandPress(cmd)}
+                                                disabled={loadingCommandId !== null}
+                                                activeOpacity={0.85}
+                                            >
+                                                <Text style={styles.buttonText}>{cmd.label}</Text>
+                                            </TouchableOpacity>
+                                        ))}
+
+                                        {/* Restaurar Padrão de Fábrica — sempre por último */}
+                                        <TouchableOpacity
+                                            key={RESTORE_FACTORY_COMMAND.id}
+                                            style={[styles.listButton, destructiveActionStyle]}
+                                            onPress={() =>
+                                                handleProtectedStatusCommandPress(
+                                                    RESTORE_FACTORY_COMMAND
+                                                )
+                                            }
+                                            disabled={loadingCommandId !== null}
+                                            activeOpacity={0.85}
+                                        >
+                                            {loadingCommandId === RESTORE_FACTORY_COMMAND.id ? (
+                                                <ActivityIndicator size="small" color="#fff" />
+                                            ) : (
+                                                <Text style={styles.buttonText}>
+                                                    {RESTORE_FACTORY_COMMAND.label}
+                                                </Text>
+                                            )}
+                                        </TouchableOpacity>
+                                    </View>
+                                </View>
+                            </Collapsible>
                         </View>
-                    </Collapsible>
-                </View>
+                    </>
+                )}
             </ScrollView>
 
             {activeParamCommand && (

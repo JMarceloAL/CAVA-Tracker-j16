@@ -44,6 +44,17 @@ export const styles = StyleSheet.create({
     inputSpacing: {
         marginBottom: 20,
     },
+    fieldWithHint: {
+        marginBottom: 6,
+    },
+    hintText: {
+        fontSize: 12,
+        color: '#6B7280',
+        marginBottom: 20,
+    },
+    darkHintText: {
+        color: '#AFB9C7',
+    },
     primaryButton: {
         backgroundColor: APP_GREEN,
         height: 45,

@@ -42,3 +42,7 @@ yarn-error.*
 
 # .gitignore
 .env
+
+# Saída de build dos módulos nativos locais (gerada pelo Gradle)
+modules/*/android/build/
+modules/*/android/.gradle/
