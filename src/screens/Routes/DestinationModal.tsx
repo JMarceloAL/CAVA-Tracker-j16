@@ -6,7 +6,9 @@
 //   - atalhos: Minha posição e Marcar no mapa;
 //   - seus rastreadores (online/offline e a distância até mim);
 //   - endereços recentes (guardados no aparelho);
-//   - rotas salvas no servidor (só em PARA), de todos os rastreadores.
+//   - rotas salvas no servidor (só em PARA), de todos os rastreadores:
+//     filtro Do histórico / Traçadas, prévia do caminho e menu (fazer a
+//     volta, renomear, excluir).
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -29,6 +31,7 @@ import {
     fetchSavedRoutes,
     normalizeImei,
     searchAddress,
+    updateSavedRoute,
     type ApiTracker,
     type GeocodePlace,
     type SavedRoute,
@@ -40,7 +43,8 @@ import {
 } from '../../services/storage/recentPlacesStorage';
 import type { Tracker } from '../../types/Tracker';
 import { distanceM } from '../../utils/navigation';
-import { formatMeters, vehicleInfo } from '../../utils/routing';
+import { formatDuration, formatMeters } from '../../utils/routing';
+import RoutePreview from '../../components/RoutePreview';
 import { shade, soft } from './colors';
 import type { Field, LatLng, Side } from './types';
 
@@ -49,6 +53,7 @@ const SEARCH_DELAY_MS = 400;
 const MAX_SAVED_TRACKERS = 8;
 
 type SavedItem = SavedRoute & { imei: string; trackerName: string };
+type SavedFilter = 'all' | 'history' | 'directions';
 
 export default function DestinationModal({
     visible,
@@ -81,6 +86,11 @@ export default function DestinationModal({
     const [live, setLive] = useState<Record<string, ApiTracker>>({});
     const [recent, setRecent] = useState<GeocodePlace[]>([]);
     const [saved, setSaved] = useState<SavedItem[] | 'loading' | null>(null);
+    const [savedFilter, setSavedFilter] = useState<SavedFilter>('all');
+    const [menuFor, setMenuFor] = useState<SavedItem | null>(null);
+    const [renaming, setRenaming] = useState<SavedItem | null>(null);
+    const [newName, setNewName] = useState('');
+    const [renameBusy, setRenameBusy] = useState(false);
 
     const withImei = trackers.filter(t => t.imei);
     const imeiKey = withImei.map(t => `${t.id}:${t.imei}`).join('|');
@@ -181,6 +191,45 @@ export default function DestinationModal({
     function pickPlace(place: GeocodePlace) {
         void addRecentPlace(place);
         onPick({ kind: 'address', place });
+    }
+
+    function pickSaved(item: SavedItem, reverse: boolean) {
+        onPick({
+            kind: 'saved',
+            imei: item.imei,
+            routeId: item.id,
+            name: item.name,
+            start: item.start.coordinates,
+            end: item.end.coordinates,
+            vehicle: item.vehicle,
+            distanceM: item.distanceM,
+            source: item.source,
+            reverse,
+        });
+    }
+
+    async function confirmRename() {
+        const item = renaming;
+        const name = newName.replace(/\s+/g, ' ').trim();
+
+        if (!item || !name || renameBusy) return;
+
+        setRenameBusy(true);
+
+        try {
+            const updated = await updateSavedRoute(item.imei, item.id, { name });
+
+            setSaved(previous =>
+                Array.isArray(previous)
+                    ? previous.map(r => (r.id === item.id && r.imei === item.imei ? { ...r, name: updated?.name ?? name } : r))
+                    : previous
+            );
+            setRenaming(null);
+        } catch (failure) {
+            Alert.alert('Não foi possível renomear', failure instanceof Error ? failure.message : 'Tente de novo.');
+        } finally {
+            setRenameBusy(false);
+        }
     }
 
     function confirmDelete(item: SavedItem) {
@@ -465,51 +514,209 @@ export default function DestinationModal({
                                     )}
                                     {Array.isArray(saved) && saved.length === 0 && (
                                         <Text style={{ color: colors.textMuted, fontSize: 13 }}>
-                                            Nenhuma rota salva. Trace uma rota e toque em Salvar.
+                                            Nenhuma rota salva. Trace uma rota e toque em Salvar, ou salve uma viagem no Histórico.
                                         </Text>
                                     )}
-                                    {Array.isArray(saved) &&
-                                        saved.map(item => {
-                                            const vehicle = vehicleInfo(item.vehicle);
+                                    {Array.isArray(saved) && saved.length > 0 && (
+                                        <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+                                            {(
+                                                [
+                                                    ['all', 'Todas', saved.length],
+                                                    ['history', 'Do histórico', saved.filter(r => r.source === 'history').length],
+                                                    ['directions', 'Traçadas', saved.filter(r => r.source !== 'history').length],
+                                                ] as [SavedFilter, string, number][]
+                                            ).map(([key, label, count]) => {
+                                                const on = savedFilter === key;
 
-                                            return (
-                                                <React.Fragment key={`${item.imei}-${item.id}`}>
-                                                    {row({
-                                                        icon: <MaterialCommunityIcons name="bookmark" size={20} color={shade(colors.primary)} />,
-                                                        iconBg: soft(colors.primary),
-                                                        title: item.name,
-                                                        sub: `${formatMeters(item.distanceM)} · ${vehicle.name} · ${item.trackerName}`,
-                                                        selected:
-                                                            current.kind === 'saved' && current.routeId === item.id && current.imei === item.imei,
-                                                        right: (
-                                                            <TouchableOpacity
-                                                                onPress={() => confirmDelete(item)}
-                                                                accessibilityLabel={`Excluir a rota ${item.name}`}
-                                                                style={{ padding: 6 }}
-                                                            >
-                                                                <MaterialCommunityIcons name="trash-can-outline" size={20} color={colors.textMuted} />
-                                                            </TouchableOpacity>
-                                                        ),
-                                                        onPress: () =>
-                                                            onPick({
-                                                                kind: 'saved',
-                                                                imei: item.imei,
-                                                                routeId: item.id,
-                                                                name: item.name,
-                                                                end: item.end.coordinates,
-                                                                vehicle: item.vehicle,
-                                                                distanceM: item.distanceM,
-                                                            }),
-                                                    })}
-                                                </React.Fragment>
-                                            );
-                                        })}
+                                                return (
+                                                    <TouchableOpacity
+                                                        key={key}
+                                                        onPress={() => setSavedFilter(key)}
+                                                        accessibilityRole="button"
+                                                        accessibilityState={{ selected: on }}
+                                                        style={{
+                                                            height: 36,
+                                                            paddingHorizontal: 12,
+                                                            borderRadius: 18,
+                                                            justifyContent: 'center',
+                                                            borderWidth: 1,
+                                                            borderColor: on ? shade(colors.primary) : colors.border,
+                                                            backgroundColor: on ? shade(colors.primary) : colors.surface,
+                                                        }}
+                                                    >
+                                                        <Text style={{ fontSize: 13, fontWeight: on ? '800' : '600', color: on ? colors.buttonText : colors.text }}>
+                                                            {label} · {count}
+                                                        </Text>
+                                                    </TouchableOpacity>
+                                                );
+                                            })}
+                                        </View>
+                                    )}
+                                    {Array.isArray(saved) &&
+                                        saved
+                                            .filter(item =>
+                                                savedFilter === 'all'
+                                                    ? true
+                                                    : savedFilter === 'history'
+                                                        ? item.source === 'history'
+                                                        : item.source !== 'history'
+                                            )
+                                            .map(item => {
+                                                const fromHistory = item.source === 'history';
+                                                const hasPreview = Array.isArray(item.preview) && item.preview.length >= 2;
+
+                                                return (
+                                                    <React.Fragment key={`${item.imei}-${item.id}`}>
+                                                        {row({
+                                                            icon: hasPreview ? (
+                                                                <RoutePreview
+                                                                    points={item.preview!}
+                                                                    width={38}
+                                                                    height={38}
+                                                                    padding={5}
+                                                                    strokeWidth={2.5}
+                                                                    markers={false}
+                                                                    color={shade(colors.primary)}
+                                                                />
+                                                            ) : (
+                                                                <MaterialCommunityIcons name="bookmark" size={20} color={shade(colors.primary)} />
+                                                            ),
+                                                            iconBg: soft(colors.primary),
+                                                            title: item.name,
+                                                            sub: [
+                                                                fromHistory ? 'Do histórico' : 'Traçada',
+                                                                formatMeters(item.distanceM),
+                                                                item.durationS ? formatDuration(item.durationS) : null,
+                                                                item.trackerName,
+                                                            ]
+                                                                .filter(Boolean)
+                                                                .join(' · '),
+                                                            selected:
+                                                                current.kind === 'saved' && current.routeId === item.id && current.imei === item.imei,
+                                                            right: (
+                                                                <TouchableOpacity
+                                                                    onPress={() => setMenuFor(item)}
+                                                                    accessibilityLabel={`Mais opções de ${item.name}`}
+                                                                    style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+                                                                >
+                                                                    <MaterialCommunityIcons name="dots-vertical" size={22} color={colors.textMuted} />
+                                                                </TouchableOpacity>
+                                                            ),
+                                                            onPress: () => pickSaved(item, false),
+                                                            onLongPress: () => setMenuFor(item),
+                                                        })}
+                                                    </React.Fragment>
+                                                );
+                                            })}
                                 </>
                             )}
                         </>
                     )}
                 </ScrollView>
             </SafeAreaView>
+
+            {/* Menu de uma rota salva */}
+            <Modal visible={menuFor !== null} transparent animationType="fade" onRequestClose={() => setMenuFor(null)}>
+                <TouchableOpacity
+                    activeOpacity={1}
+                    onPress={() => setMenuFor(null)}
+                    accessibilityLabel="Fechar o menu"
+                    style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'flex-end' }}
+                >
+                    <TouchableOpacity
+                        activeOpacity={1}
+                        style={{ backgroundColor: colors.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16, paddingBottom: 28, gap: 4 }}
+                    >
+                        <Text numberOfLines={1} style={{ fontSize: 17, fontWeight: '800', color: colors.text, marginBottom: 8 }}>
+                            {menuFor?.name}
+                        </Text>
+                        {(
+                            [
+                                ['swap-horizontal', 'Fazer a volta', () => menuFor && pickSaved(menuFor, true), colors.text],
+                                [
+                                    'pencil-outline',
+                                    'Renomear',
+                                    () => {
+                                        if (!menuFor) return;
+                                        setNewName(menuFor.name);
+                                        setRenaming(menuFor);
+                                    },
+                                    colors.text,
+                                ],
+                                ['trash-can-outline', 'Excluir', () => menuFor && confirmDelete(menuFor), '#C62828'],
+                            ] as [React.ComponentProps<typeof MaterialCommunityIcons>['name'], string, () => void, string][]
+                        ).map(([icon, label, action, tone]) => (
+                            <TouchableOpacity
+                                key={label}
+                                onPress={() => {
+                                    setMenuFor(null);
+                                    action();
+                                }}
+                                style={{ height: 50, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 4 }}
+                            >
+                                <MaterialCommunityIcons name={icon} size={22} color={tone} />
+                                <Text style={{ fontSize: 15, fontWeight: '700', color: tone }}>{label}</Text>
+                            </TouchableOpacity>
+                        ))}
+                    </TouchableOpacity>
+                </TouchableOpacity>
+            </Modal>
+
+            {/* Renomear */}
+            <Modal visible={renaming !== null} transparent animationType="fade" onRequestClose={() => setRenaming(null)}>
+                <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'center', padding: 24 }}>
+                    <View style={{ backgroundColor: colors.surface, borderRadius: 16, padding: 18, gap: 12 }}>
+                        <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text }}>Renomear rota</Text>
+                        <TextInput
+                            value={newName}
+                            onChangeText={setNewName}
+                            maxLength={60}
+                            autoFocus
+                            returnKeyType="done"
+                            onSubmitEditing={() => void confirmRename()}
+                            accessibilityLabel="Nome da rota"
+                            placeholderTextColor={colors.textMuted}
+                            style={{
+                                height: 50,
+                                borderRadius: 12,
+                                borderWidth: 1.5,
+                                borderColor: colors.primary,
+                                backgroundColor: colors.input,
+                                paddingHorizontal: 14,
+                                fontSize: 16,
+                                color: colors.text,
+                            }}
+                        />
+                        <View style={{ flexDirection: 'row', gap: 10 }}>
+                            <TouchableOpacity
+                                onPress={() => setRenaming(null)}
+                                style={{ flex: 1, height: 48, borderRadius: 12, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' }}
+                            >
+                                <Text style={{ fontWeight: '700', color: colors.text }}>Cancelar</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                onPress={() => void confirmRename()}
+                                disabled={renameBusy || !newName.trim()}
+                                style={{
+                                    flex: 1,
+                                    height: 48,
+                                    borderRadius: 12,
+                                    backgroundColor: shade(colors.primary),
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    opacity: renameBusy || !newName.trim() ? 0.6 : 1,
+                                }}
+                            >
+                                {renameBusy ? (
+                                    <ActivityIndicator color={colors.buttonText} />
+                                ) : (
+                                    <Text style={{ fontWeight: '800', color: colors.buttonText }}>Salvar</Text>
+                                )}
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            </Modal>
         </Modal>
     );
 }

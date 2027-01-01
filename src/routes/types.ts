@@ -32,11 +32,36 @@ export type MapScreenParams = {
     routePoints?: TrackerLocation[];
 };
 
+/** Rota salva passada para a tela Rotas (o mesmo que "Para onde?" › Rotas salvas). */
+export type RoutesSavedRouteParam = {
+    imei: string;
+    routeId: string;
+    name: string;
+    /** [longitude, latitude] */
+    start: [number, number];
+    end: [number, number];
+    vehicle: string;
+    distanceM: number;
+    source?: 'directions' | 'history';
+    reverse?: boolean;
+};
+
 export type TabParamList = {
     HomeScreen: { editTrackerId?: string } | undefined;
     MapScreen: MapScreenParams | undefined;
-    /** Rota até o rastreador (atalho do Mapa); nonce reabre com o mesmo rastreador. */
-    RoutesScreen: { destinationTrackerId?: string; nonce?: number } | undefined;
+    /**
+     * Abre a tela Rotas com um destino (nonce reabre com o mesmo destino):
+     * o rastreador (atalho do Mapa), um ponto (Histórico › Ir até aqui) ou
+     * uma rota salva (Histórico › Refazer).
+     */
+    RoutesScreen:
+        | {
+            destinationTrackerId?: string;
+            destinationPlace?: { latitude: number; longitude: number; label: string };
+            savedRoute?: RoutesSavedRouteParam;
+            nonce?: number;
+        }
+        | undefined;
     SmsScreen: undefined;
     HistoryScreen: undefined;
 };

@@ -1,13 +1,14 @@
 // src/screens/History/components.tsx
 //
-// Peças visuais da tela de Histórico.
+// Peças visuais da tela de Histórico: a barra das 4 abas (ícone, nome e
+// quantos itens o dia tem) e o texto de lista vazia.
 
 import React from 'react';
-import { Text, TouchableOpacity } from 'react-native';
+import { Text, TouchableOpacity, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 
-import { styles } from './styles';
 import { useTheme } from '../../contexts/ThemeContext';
+import { shade } from '../Routes/colors';
 
 export type HistoryTabKey = 'locations' | 'routes' | 'day' | 'alerts';
 
@@ -22,45 +23,99 @@ export const HISTORY_TABS: {
     { key: 'alerts', icon: 'notifications', label: 'Alertas' },
 ];
 
-export function HistoryTabButton({
-    icon,
-    label,
+export function HistoryTabBar({
     active,
-    onPress,
+    counts,
+    onChange,
 }: {
-    icon: React.ComponentProps<typeof MaterialIcons>['name'];
-    label: string;
-    active: boolean;
-    onPress: () => void;
+    active: HistoryTabKey;
+    /** Quantos itens cada aba tem no dia (sem número = não mostra). */
+    counts: Partial<Record<HistoryTabKey, number>>;
+    onChange: (key: HistoryTabKey) => void;
 }) {
-    const { isDark, colors } = useTheme();
-    const color = active ? '#FFFFFF' : colors.textMuted;
+    const { colors } = useTheme();
+    const strong = shade(colors.primary);
 
     return (
-        <TouchableOpacity
-            style={[
-                styles.tabButton,
-                isDark && styles.darkTabButton,
-                active && styles.tabButtonActive,
-                active && { backgroundColor: colors.primary, borderColor: colors.primary },
-            ]}
-            onPress={onPress}
+        <View
+            accessibilityRole="tablist"
+            style={{
+                flexDirection: 'row',
+                gap: 4,
+                padding: 4,
+                borderRadius: 12,
+                backgroundColor: colors.surfaceAlt,
+                borderWidth: 1,
+                borderColor: colors.border,
+            }}
         >
-            <MaterialIcons name={icon} size={20} color={color} />
+            {HISTORY_TABS.map(tab => {
+                const on = tab.key === active;
+                const count = counts[tab.key];
+                const fg = on ? colors.buttonText : colors.textMuted;
 
-            <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.8}
-                style={[
-                    styles.tabButtonText,
-                    { color },
-                    isDark && styles.darkTabButtonText,
-                    active && styles.tabButtonTextActive,
-                ]}
-            >
-                {label}
-            </Text>
-        </TouchableOpacity>
+                return (
+                    <TouchableOpacity
+                        key={tab.key}
+                        onPress={() => onChange(tab.key)}
+                        accessibilityRole="tab"
+                        accessibilityState={{ selected: on }}
+                        accessibilityLabel={count ? `${tab.label}, ${count}` : tab.label}
+                        style={{
+                            flex: 1,
+                            minWidth: 0,
+                            height: 54,
+                            borderRadius: 9,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 3,
+                            backgroundColor: on ? strong : 'transparent',
+                        }}
+                    >
+                        <View>
+                            <MaterialIcons name={tab.icon} size={20} color={fg} />
+                            {count ? (
+                                <View
+                                    style={{
+                                        position: 'absolute',
+                                        top: -6,
+                                        left: 13,
+                                        minWidth: 17,
+                                        height: 17,
+                                        borderRadius: 9,
+                                        paddingHorizontal: 4,
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        backgroundColor: on ? colors.buttonText : strong,
+                                    }}
+                                >
+                                    <Text style={{ fontSize: 10, fontWeight: '800', color: on ? strong : colors.buttonText }}>
+                                        {count > 99 ? '99+' : count}
+                                    </Text>
+                                </View>
+                            ) : null}
+                        </View>
+                        <Text
+                            numberOfLines={1}
+                            adjustsFontSizeToFit
+                            minimumFontScale={0.8}
+                            style={{ fontSize: 11.5, fontWeight: on ? '800' : '600', color: fg }}
+                        >
+                            {tab.label}
+                        </Text>
+                    </TouchableOpacity>
+                );
+            })}
+        </View>
+    );
+}
+
+export function EmptyText({ children }: { children: React.ReactNode }) {
+    const { colors } = useTheme();
+
+    return (
+        <Text style={{ textAlign: 'center', color: colors.textMuted, fontSize: 14, lineHeight: 20, marginTop: 24, paddingHorizontal: 16 }}>
+            {children}
+        </Text>
     );
 }

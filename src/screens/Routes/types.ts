@@ -11,15 +11,21 @@ export type Field =
     | { kind: 'tracker'; trackerId: string }
     | { kind: 'address'; place: GeocodePlace }
     | { kind: 'point'; place: GeocodePlace }
-    /** Rota salva no servidor (só em PARA): refeita a partir da origem. */
+    /**
+     * Rota salva no servidor (só em PARA): refeita a partir da origem.
+     * reverse = a volta (do fim para o começo).
+     */
     | {
         kind: 'saved';
         imei: string;
         routeId: string;
         name: string;
+        start: LngLat;
         end: LngLat;
         vehicle: RouteVehicle;
         distanceM: number;
+        source?: 'directions' | 'history';
+        reverse?: boolean;
     }
     | { kind: 'empty' };
 

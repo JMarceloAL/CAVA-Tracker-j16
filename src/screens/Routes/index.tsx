@@ -213,18 +213,48 @@ export default function RoutesScreen() {
 
     // ---------------- abertura (aba ou Mapa) ----------------
 
-    const paramTracker = route.params?.destinationTrackerId;
-    const paramNonce = route.params?.nonce;
+    const params = route.params;
+    const paramKey = JSON.stringify(params ?? null);
 
     useEffect(() => {
-        if (paramTracker) {
+        let next: Field | null = null;
+
+        if (params?.savedRoute) {
+            const saved = params.savedRoute;
+
+            next = {
+                kind: 'saved',
+                imei: saved.imei,
+                routeId: saved.routeId,
+                name: saved.name,
+                start: saved.start,
+                end: saved.end,
+                vehicle: vehicleInfo(saved.vehicle as RouteVehicle).id,
+                distanceM: saved.distanceM,
+                source: saved.source,
+                reverse: Boolean(saved.reverse),
+            };
+        } else if (params?.destinationPlace) {
+            const place = params.destinationPlace;
+
+            next = {
+                kind: 'point',
+                place: { label: place.label, coordinates: [place.longitude, place.latitude] },
+            };
+        } else if (params?.destinationTrackerId) {
+            next = { kind: 'tracker', trackerId: params.destinationTrackerId };
+        }
+
+        if (next) {
             setOrigin({ kind: 'mine' });
-            setDestination({ kind: 'tracker', trackerId: paramTracker });
+            setDestination(next);
             setChosenVehicle(null);
             setStartedWithTracker(true);
             setSheetOpen(true);
         }
-    }, [paramTracker, paramNonce]);
+        // paramKey resume os parâmetros (nonce incluído).
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [paramKey]);
 
     // Sem destino: o rastreador selecionado.
     useEffect(() => {
@@ -348,8 +378,11 @@ export default function RoutesScreen() {
                     latitude: field.place.coordinates[1],
                     label: field.place.label,
                 };
-            case 'saved':
-                return { longitude: field.end[0], latitude: field.end[1], label: field.name };
+            case 'saved': {
+                const target = field.reverse ? field.start : field.end;
+
+                return { longitude: target[0], latitude: target[1], label: field.name };
+            }
             default:
                 return null;
         }
@@ -364,7 +397,9 @@ export default function RoutesScreen() {
     const traceKey = JSON.stringify({
         roundedOrigin,
         destinationPoint,
-        saved: savedDestination ? `${savedDestination.imei}:${savedDestination.routeId}` : null,
+        saved: savedDestination
+            ? `${savedDestination.imei}:${savedDestination.routeId}:${savedDestination.reverse ? 'volta' : 'ida'}`
+            : null,
         chosenVehicle,
         tolls,
         refresh,
@@ -394,7 +429,12 @@ export default function RoutesScreen() {
                     const answer = await guideSavedRoute(savedDestination.imei, savedDestination.routeId, {
                         from: originPoint,
                         vehicle: chosenVehicle ?? undefined,
+                        reverse: savedDestination.reverse,
                     });
+
+                    if (savedDestination.reverse && answer.reverse !== true) {
+                        throw new Error('O servidor ainda não faz a volta de rotas salvas. Atualize o Gps-Server e tente de novo.');
+                    }
 
                     response = {
                         vehicle: answer.vehicle,
@@ -571,7 +611,10 @@ export default function RoutesScreen() {
             case 'point':
                 return { title: field.place.label, sub: 'Ponto no mapa' };
             case 'saved':
-                return { title: field.name, sub: `Rota salva · ${vehicleInfo(field.vehicle).name} · ${formatMeters(field.distanceM)}` };
+                return {
+                    title: field.name,
+                    sub: `${field.reverse ? 'Volta · ' : ''}Rota salva${field.source === 'history' ? ' do Histórico' : ''} · ${vehicleInfo(field.vehicle).name} · ${formatMeters(field.distanceM)}`,
+                };
             default:
                 return { title: 'Para onde?', sub: 'Rastreador, endereço, ponto ou rota salva' };
         }
@@ -588,6 +631,7 @@ export default function RoutesScreen() {
                 const answer = await guideSavedRoute(savedDestination.imei, savedDestination.routeId, {
                     from: start,
                     vehicle: usedVehicle,
+                    reverse: savedDestination.reverse,
                 });
 
                 return answer.routes[0] ?? null;
@@ -606,7 +650,7 @@ export default function RoutesScreen() {
             return answer.routes[0] ?? null;
         },
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [result, vehicle, savedDestination?.routeId, JSON.stringify(destinationPoint), tolls]
+        [result, vehicle, savedDestination?.routeId, savedDestination?.reverse, JSON.stringify(destinationPoint), tolls]
     );
 
     // ---------------- salvar ----------------
@@ -1088,6 +1132,54 @@ export default function RoutesScreen() {
                                         <Text style={{ fontSize: 12, color: colors.textMuted }}>
                                             <Text style={{ fontWeight: '700', color: CYCLE_COLOR }}>{chosen.cycleway.percent}% em ciclovia</Text>
                                             {' · '}rua {formatMeters(Math.max(0, chosen.distanceM - chosen.cycleway.distanceM))}
+                                        </Text>
+                                    </View>
+                                )}
+
+                                {savedDestination && (
+                                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                                        <View
+                                            style={{
+                                                flexDirection: 'row',
+                                                padding: 3,
+                                                gap: 3,
+                                                borderRadius: 12,
+                                                backgroundColor: colors.surfaceAlt,
+                                                borderWidth: 1,
+                                                borderColor: colors.border,
+                                            }}
+                                        >
+                                            {([false, true] as const).map(back => {
+                                                const on = Boolean(savedDestination.reverse) === back;
+
+                                                return (
+                                                    <TouchableOpacity
+                                                        key={back ? 'volta' : 'ida'}
+                                                        onPress={() => {
+                                                            if (!on) setDestination({ ...savedDestination, reverse: back });
+                                                        }}
+                                                        accessibilityRole="button"
+                                                        accessibilityState={{ selected: on }}
+                                                        accessibilityLabel={back ? 'Fazer a volta' : 'Fazer a ida'}
+                                                        style={{
+                                                            height: 36,
+                                                            paddingHorizontal: 14,
+                                                            borderRadius: 9,
+                                                            justifyContent: 'center',
+                                                            backgroundColor: on ? colors.surface : 'transparent',
+                                                        }}
+                                                    >
+                                                        <Text style={{ fontSize: 13, fontWeight: on ? '800' : '600', color: on ? strong : colors.textMuted }}>
+                                                            {back ? 'Volta' : 'Ida'}
+                                                        </Text>
+                                                    </TouchableOpacity>
+                                                );
+                                            })}
+                                        </View>
+                                        <Text style={{ flex: 1, fontSize: 12, color: colors.textMuted }}>
+                                            {savedDestination.source === 'history'
+                                                ? 'Mesmo caminho que o rastreador fez.'
+                                                : 'Mesmo caminho da rota salva.'}
                                         </Text>
                                     </View>
                                 )}

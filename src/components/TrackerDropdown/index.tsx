@@ -27,9 +27,11 @@ type ButtonProps = {
     tracker: Tracker | null;
     open: boolean;
     onPress: () => void;
+    /** Linha de status no lugar de "Rastreador" (ex.: Online · parado). */
+    status?: { text: string; color: string } | null;
 };
 
-export function TrackerSelectorButton({ tracker, open, onPress }: ButtonProps) {
+export function TrackerSelectorButton({ tracker, open, onPress, status }: ButtonProps) {
     const { colors } = useTheme();
 
     return (
@@ -48,7 +50,16 @@ export function TrackerSelectorButton({ tracker, open, onPress }: ButtonProps) {
             </View>
 
             <View style={styles.headerTexts}>
-                <Text style={[styles.caption, { color: colors.textMuted }]}>Rastreador</Text>
+                {status ? (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: status.color }} />
+                        <Text style={[styles.caption, { color: colors.textMuted }]} numberOfLines={1}>
+                            {status.text}
+                        </Text>
+                    </View>
+                ) : (
+                    <Text style={[styles.caption, { color: colors.textMuted }]}>Rastreador</Text>
+                )}
                 <Text style={[styles.headerText, { color: colors.text }]} numberOfLines={1}>
                     {tracker ? tracker.name : 'Selecione um rastreador'}
                 </Text>

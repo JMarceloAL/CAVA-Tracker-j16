@@ -1,10 +1,16 @@
-import React, { useCallback, useEffect, useState } from 'react';
+// src/screens/History/index.tsx
+//
+// Histórico de um rastreador, por dia (o dia escolhido vale para todas as
+// abas): Localizações (paradas), Rotas (viagens, com Salvar e Refazer),
+// Resumo (números e linha do dia) e Alertas. Cada aba mora num arquivo
+// desta pasta; aqui ficam os dados e a navegação.
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
     View,
     Text,
     TouchableOpacity,
-    FlatList,
     ActivityIndicator,
     Alert,
     type LayoutRectangle,
@@ -35,23 +41,28 @@ import { useApiConfig } from '../../services/storage/apiConfigStorage';
 import ApiRequiredNotice from '../../components/ApiRequiredNotice';
 import DayCalendarModal from '../../components/DayCalendarModal';
 
-import { eventAppearance } from '../../utils/trackerEvents';
+import { formatTimeAgo } from '../../utils/trackerEvents';
 
 import {
     fetchDayHistory,
     fetchDayPositions,
     fetchHistoryDays,
     fetchHistoryRoute,
+    fetchRoutingStatus,
+    fetchSavedRoutes,
+    fetchTrackerStatus,
     type ApiDayHistory,
     type ApiDayPosition,
     type ApiRouteDetail,
     type ApiRouteSummary,
+    type ApiTrackerEvent,
+    type SavedRoute,
+    type SavedRouteList,
 } from '../../services/TrackerApiService';
 
 import {
     formatDayLabel,
     shiftDay,
-    summarizeDay,
     toMapPoints,
     todayKey,
 } from '../../utils/dayTrack';
@@ -63,14 +74,23 @@ import type {
 
 import { useTheme } from '../../contexts/ThemeContext';
 import { useTrackerSelection } from '../../contexts/TrackerSelectionContext';
-import { APP_GREEN } from '../../theme/colors';
 
 import { styles } from './styles';
-import { HISTORY_TABS, HistoryTabButton, type HistoryTabKey } from './components';
-import { formatDistance, formatRouteDuration, formatTime, stopToLocation } from './format';
+import { EmptyText, HistoryTabBar, type HistoryTabKey } from './components';
+import { stopToLocation } from './format';
+import { stopsWithDuration, type StopInfo } from './dayMath';
+import StopsTab from './StopsTab';
+import TripsTab from './TripsTab';
+import SummaryTab from './SummaryTab';
+import AlertsTab from './AlertsTab';
+import SaveTripModal from './SaveTripModal';
 
 // O servidor guarda RETENCAO_DIAS = 366: hoje e os 365 dias anteriores.
 const HISTORY_DAYS_BACK = 365;
+/** Aviso "Rota salva" some sozinho depois disso. */
+const TOAST_MS = 6000;
+
+type TrackerStatusLine = { text: string; color: string };
 
 type Props = {
     navigation: TabScreenNavigation<'HistoryScreen'>;
@@ -145,6 +165,24 @@ export default function History({ navigation }: Props) {
     const [dayError, setDayError] =
         useState<string | null>(null);
 
+    // Rotas salvas do rastreador: undefined = ainda não sabe (ou sem
+    // conexão), null = servidor sem a função.
+    const [savedList, setSavedList] =
+        useState<SavedRouteList | null | undefined>(undefined);
+
+    const [saveTarget, setSaveTarget] =
+        useState<ApiRouteSummary | null>(null);
+
+    const [toast, setToast] =
+        useState<{ text: string; saved: SavedRoute } | null>(null);
+
+    const [statusLine, setStatusLine] =
+        useState<TrackerStatusLine | null>(null);
+
+    // Endereços das paradas só com as rotas ligadas no servidor.
+    const [routingOn, setRoutingOn] =
+        useState(false);
+
     // Sem API configurada, o histórico não tem de onde vir.
     const { config: apiConfig, loaded: apiLoaded } = useApiConfig();
 
@@ -155,27 +193,7 @@ export default function History({ navigation }: Props) {
     const containerStyle = [
         styles.container,
         isDark && styles.darkContainer,
-    ];
-
-    const emptyTextStyle = [
-        styles.emptyText,
-        isDark && styles.darkEmptyText,
-    ];
-
-    const folderStyle = [
-        styles.folder,
-        { backgroundColor: colors.surface, borderColor: colors.border },
-        isDark && styles.darkFolder,
-    ];
-
-    const folderHeaderStyle = [
-        styles.folderHeader,
-        isDark && styles.darkFolderHeader,
-    ];
-
-    const folderHeaderTextStyle = [
-        styles.folderHeaderText,
-        isDark && styles.darkFolderHeaderText,
+        { backgroundColor: colors.background },
     ];
 
     // ============================================================
@@ -446,87 +464,218 @@ export default function History({ navigation }: Props) {
     // ============================================================
 
     // ============================================================
-    // ABA "DIA"
+    // ROTAS SALVAS, STATUS E ROTAS NO SERVIDOR
     // ============================================================
 
-    function renderDayTab() {
-        if (!selectedTracker?.imei) {
-            return (
-                <Text style={emptyTextStyle}>
-                    Este rastreador não tem IMEI cadastrado — o trajeto vem do servidor.
-                </Text>
-            );
+    const loadSaved = useCallback(async (imei: string) => {
+        try {
+            setSavedList(await fetchSavedRoutes(imei));
+        } catch {
+            setSavedList(undefined);
+        }
+    }, []);
+
+    useEffect(() => {
+        setSavedList(undefined);
+
+        if (selectedTracker?.imei && apiConfig) {
+            void loadSaved(selectedTracker.imei);
+        }
+    }, [selectedTracker?.imei, apiConfig, focusCount, loadSaved]);
+
+    useEffect(() => {
+        const imei = selectedTracker?.imei;
+
+        setStatusLine(null);
+
+        if (!imei || !apiConfig) return;
+
+        let alive = true;
+
+        fetchTrackerStatus(imei, 8000)
+            .then(status => {
+                if (!alive) return;
+
+                if (status.online) {
+                    const moving = (Number(status.gps?.velocidade) || 0) > 5;
+
+                    setStatusLine({ text: moving ? 'Online · em movimento' : 'Online · parado', color: colors.primary });
+                } else {
+                    setStatusLine({ text: `Offline · visto ${formatTimeAgo(status.lastSeen)}`, color: '#8A96A3' });
+                }
+            })
+            .catch(() => undefined);
+
+        return () => {
+            alive = false;
+        };
+    }, [selectedTracker?.imei, apiConfig, focusCount, colors.primary]);
+
+    useEffect(() => {
+        if (!apiConfig) {
+            setRoutingOn(false);
+            return;
+        }
+
+        fetchRoutingStatus()
+            .then(status => setRoutingOn(Boolean(status?.configured)))
+            .catch(() => setRoutingOn(false));
+    }, [apiConfig]);
+
+    useEffect(() => {
+        if (!toast) return;
+
+        const timer = setTimeout(() => setToast(null), TOAST_MS);
+
+        return () => clearTimeout(timer);
+    }, [toast]);
+
+    const savedByTrip = useMemo(() => {
+        const map: Record<string, SavedRoute> = {};
+
+        for (const route of savedList?.routes ?? []) {
+            if (route.source === 'history' && route.sourceRouteId) map[route.sourceRouteId] = route;
+        }
+
+        return map;
+    }, [savedList]);
+
+    // ============================================================
+    // ROTAS: REFAZER E IR ATÉ UM PONTO
+    // ============================================================
+
+    function redo(saved: SavedRoute) {
+        if (!selectedTracker?.imei) return;
+
+        navigation.navigate('RoutesScreen', {
+            savedRoute: {
+                imei: selectedTracker.imei,
+                routeId: saved.id,
+                name: saved.name,
+                start: saved.start.coordinates,
+                end: saved.end.coordinates,
+                vehicle: saved.vehicle,
+                distanceM: saved.distanceM,
+                source: saved.source,
+            },
+            nonce: Date.now(),
+        });
+    }
+
+    function goToStop(info: StopInfo, label: string) {
+        navigation.navigate('RoutesScreen', {
+            destinationPlace: { latitude: info.stop.latitude, longitude: info.stop.longitude, label },
+            nonce: Date.now(),
+        });
+    }
+
+    function handleSaved(saved: SavedRoute, redoNow: boolean) {
+        setSaveTarget(null);
+        setSavedList(previous =>
+            previous ? { ...previous, routes: [saved, ...previous.routes.filter(r => r.id !== saved.id)] } : previous
+        );
+
+        if (redoNow) {
+            redo(saved);
+        } else {
+            setToast({ text: `“${saved.name}” salva`, saved });
+        }
+    }
+
+    function openEvent(event: ApiTrackerEvent) {
+        if (typeof event.latitude !== 'number' || typeof event.longitude !== 'number') return;
+
+        handleSelectLocation({
+            latitude: event.latitude,
+            longitude: event.longitude,
+            lastUpdate: event.createdAt,
+        });
+    }
+
+    // ============================================================
+    // CONTEÚDO DA ABA
+    // ============================================================
+
+    const today0 = todayKey();
+    const routesAsc = useMemo(
+        () => [...(dayData?.routes ?? [])].sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt))),
+        [dayData]
+    );
+    const eventsAsc = useMemo(
+        () => [...(dayData?.events ?? [])].sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))),
+        [dayData]
+    );
+    const stops = useMemo(
+        () => stopsWithDuration(dayData?.locations ?? [], dayData?.routes ?? [], dayKey === today0),
+        [dayData, dayKey, today0]
+    );
+    const running = routesAsc.find(r => !r.finishedAt) ?? null;
+
+    function renderTab() {
+        if (!selectedTracker) return null;
+
+        if (!selectedTracker.imei) {
+            return <EmptyText>Este rastreador não tem IMEI cadastrado — o histórico vem do servidor.</EmptyText>;
         }
 
         if (apiLoaded && !apiConfig) {
-            return <ApiRequiredNotice feature="As posições do trajeto do dia" />;
+            return <ApiRequiredNotice feature="Os dados do histórico" />;
         }
 
-        const summary = summarizeDay(dayPositions);
-        const statStyle = [styles.dayStatValue, { color: colors.text }];
-        const statLabelStyle = [styles.dayStatLabel, { color: colors.textMuted }];
+        if (activeTab === 'day') {
+            return (
+                <SummaryTab
+                    dayKey={dayKey}
+                    day={dayData}
+                    positions={dayPositions}
+                    positionsLoading={dayLoading || loadingData}
+                    positionsError={dayError}
+                    onShowDayOnMap={handleShowDayOnMap}
+                    onGoTab={setActiveTab}
+                />
+            );
+        }
+
+        if (loadingData) {
+            return <ActivityIndicator style={{ marginTop: 24 }} color={colors.primary} />;
+        }
+
+        if (dayDataError || !dayData) {
+            return <EmptyText>{dayDataError ?? ''}</EmptyText>;
+        }
+
+        if (activeTab === 'locations') {
+            return (
+                <StopsTab
+                    stops={stops}
+                    movingSince={running?.startedAt ?? null}
+                    addresses={routingOn}
+                    onShowOnMap={info => handleSelectLocation(stopToLocation(info.stop))}
+                    onGoTo={goToStop}
+                />
+            );
+        }
+
+        if (activeTab === 'alerts') {
+            return (
+                <AlertsTab
+                    events={eventsAsc}
+                    onOpen={openEvent}
+                    onConfigure={() => navigation.navigate('Alertas e cercas')}
+                />
+            );
+        }
 
         return (
-            <View>
-                {dayLoading ? (
-                    <ActivityIndicator
-                        style={{ marginTop: 20 }}
-                        color={isDark ? colors.primary : undefined}
-                    />
-                ) : dayError ? (
-                    <Text style={emptyTextStyle}>{dayError}</Text>
-                ) : summary.total === 0 ? (
-                    <Text style={emptyTextStyle}>
-                        Nenhuma posição registrada neste dia.
-                    </Text>
-                ) : (
-                    <>
-                        <View style={styles.dayStats}>
-                            <View style={[styles.dayStat, { borderColor: colors.border }]}>
-                                <Text style={statStyle}>
-                                    {summary.distanceKm.toFixed(1).replace('.', ',')} km
-                                </Text>
-                                <Text style={statLabelStyle}>percorridos</Text>
-                            </View>
-
-                            <View style={[styles.dayStat, { borderColor: colors.border }]}>
-                                <Text style={statStyle}>{summary.maxSpeed} km/h</Text>
-                                <Text style={statLabelStyle}>velocidade máx.</Text>
-                            </View>
-
-                            <View style={[styles.dayStat, { borderColor: colors.border }]}>
-                                <Text style={statStyle}>
-                                    {formatTime(summary.firstAt)}–{formatTime(summary.lastAt)}
-                                </Text>
-                                <Text style={statLabelStyle}>primeira e última</Text>
-                            </View>
-                        </View>
-
-                        <Text style={[styles.dayNote, { color: colors.textMuted }]}>
-                            {summary.total} posições
-                            {summary.late > 0
-                                ? ` · ${summary.late} chegaram atrasadas (sem sinal na hora) e preenchem o trajeto`
-                                : ''}
-                        </Text>
-
-                        <TouchableOpacity
-                            style={[
-                                styles.dayMapButton,
-                                { backgroundColor: colors.primary },
-                                summary.total < 2 && { opacity: 0.5 },
-                            ]}
-                            onPress={handleShowDayOnMap}
-                            disabled={summary.total < 2}
-                            activeOpacity={0.85}
-                        >
-                            <MaterialIcons name="map" size={18} color={colors.buttonText} />
-                            <Text style={[styles.dayMapButtonText, { color: colors.buttonText }]}>
-                                Ver trajeto no mapa
-                            </Text>
-                        </TouchableOpacity>
-                    </>
-                )}
-            </View>
+            <TripsTab
+                routes={routesAsc}
+                savedByTrip={savedByTrip}
+                canSave={Boolean(savedList)}
+                openingRouteId={openingRouteId}
+                onOpen={route => void handleSelectRoute(route)}
+                onSave={setSaveTarget}
+                onRedo={redo}
+            />
         );
     }
 
@@ -558,6 +707,7 @@ export default function History({ navigation }: Props) {
                     tracker={selectedTracker}
                     open={dropdownOpen}
                     onPress={() => setDropdownOpen(prev => !prev)}
+                    status={statusLine}
                 />
 
             </View>
@@ -571,7 +721,7 @@ export default function History({ navigation }: Props) {
                         padding: 32,
                     }}
                 >
-                    <Text style={{ fontSize: 42, marginBottom: 14 }}>📜</Text>
+                    <MaterialIcons name="history" size={46} color={colors.textMuted} style={{ marginBottom: 12 }} />
 
                     <Text
                         style={{
@@ -672,282 +822,26 @@ export default function History({ navigation }: Props) {
                         </TouchableOpacity>
                     </View>
 
-                    <View style={styles.tabRow}>
-                        {HISTORY_TABS.map(tab => (
-                            <HistoryTabButton
-                                key={tab.key}
-                                icon={tab.icon}
-                                label={tab.label}
-                                active={activeTab === tab.key}
-                                onPress={() => setActiveTab(tab.key)}
-                            />
-                        ))}
+                    <View style={{ marginBottom: 12 }}>
+                        <HistoryTabBar
+                            active={activeTab}
+                            onChange={setActiveTab}
+                            counts={{
+                                locations: dayData?.locations.length,
+                                routes: dayData?.routes.length,
+                                alerts: dayData?.events.length,
+                            }}
+                        />
                     </View>
 
-                    <View style={folderStyle}>
-                        <View style={folderHeaderStyle}>
-                            <MaterialIcons
-                                name={
-                                    activeTab === 'locations'
-                                        ? 'folder-open'
-                                        : activeTab === 'alerts'
-                                            ? 'notifications'
-                                            : activeTab === 'day'
-                                                ? 'insights'
-                                                : 'alt-route'
-                                }
-                                size={20}
-                                color={colors.primary}
-                            />
+                    {syncError && (
+                        <Text style={{ fontSize: 12, color: colors.textMuted, marginBottom: 8 }}>
+                            {syncError}
+                        </Text>
+                    )}
 
-                            <Text style={folderHeaderTextStyle} numberOfLines={1}>
-                                {activeTab === 'locations'
-                                    ? `Paradas — ${selectedTracker.name}`
-                                    : activeTab === 'alerts'
-                                        ? `Alertas e alarmes — ${selectedTracker.name}`
-                                        : activeTab === 'day'
-                                            ? `Resumo do dia — ${selectedTracker.name}`
-                                            : `Rotas — ${selectedTracker.name}`}
-                            </Text>
-                        </View>
-
-                        {syncError && (
-                            <Text
-                                style={[
-                                    emptyTextStyle,
-                                    {
-                                        fontSize: 12,
-                                        marginTop: 4,
-                                        marginBottom: 8,
-                                    },
-                                ]}
-                            >
-                                {syncError}
-                            </Text>
-                        )}
-
-                        {activeTab === 'day' ? (
-                            renderDayTab()
-                        ) : !selectedTracker.imei ? (
-                            <Text style={emptyTextStyle}>
-                                Este rastreador não tem IMEI cadastrado — o histórico vem do servidor.
-                            </Text>
-                        ) : apiLoaded && !apiConfig ? (
-                            <ApiRequiredNotice feature="Os dados do histórico" />
-                        ) : loadingData ? (
-                            <ActivityIndicator
-                                style={{ marginTop: 20 }}
-                                color={isDark ? colors.primary : undefined}
-                            />
-                        ) : dayDataError || !dayData ? (
-                            <Text style={emptyTextStyle}>
-                                {dayDataError ?? ''}
-                            </Text>
-                        ) : activeTab === 'locations' ? (
-                            dayData.locations.length === 0 ? (
-                                <Text style={emptyTextStyle}>
-                                    Nenhuma parada registrada neste dia.
-                                </Text>
-                            ) : (
-                                <FlatList
-                                    data={dayData.locations}
-                                    keyExtractor={item => item.id}
-                                    renderItem={({ item }) => (
-                                        <TouchableOpacity
-                                            style={[
-                                                styles.historyItem,
-                                                isDark && styles.darkHistoryItem,
-                                            ]}
-                                            onPress={() => handleSelectLocation(stopToLocation(item))}
-                                            activeOpacity={0.7}
-                                        >
-                                            <MaterialIcons
-                                                name="place"
-                                                size={20}
-                                                color={isDark ? '#AEB8C5' : '#888'}
-                                                style={{ marginRight: 8 }}
-                                            />
-
-                                            <View style={{ flex: 1 }}>
-                                                <Text
-                                                    style={[
-                                                        styles.historyItemTitle,
-                                                        isDark && styles.darkHistoryItemTitle,
-                                                    ]}
-                                                >
-                                                    Parada às {formatTime(item.stoppedAt)}
-                                                </Text>
-
-                                                <Text
-                                                    style={[
-                                                        styles.historyItemCoords,
-                                                        isDark && styles.darkHistoryItemCoords,
-                                                    ]}
-                                                >
-                                                    lat {item.latitude.toFixed(5)}, lon {item.longitude.toFixed(5)}
-                                                </Text>
-                                            </View>
-
-                                            <MaterialIcons
-                                                name="chevron-right"
-                                                size={20}
-                                                color={isDark ? '#667384' : '#CCCCCC'}
-                                            />
-                                        </TouchableOpacity>
-                                    )}
-                                />
-                            )
-                        ) : activeTab === 'alerts' ? (
-                            dayData.events.length === 0 ? (
-                                <Text style={emptyTextStyle}>
-                                    Nenhum alerta registrado neste dia.
-                                </Text>
-                            ) : (
-                                <FlatList
-                                    data={dayData.events}
-                                    keyExtractor={item => item.id}
-                                    renderItem={({ item }) => {
-                                        const appearance = eventAppearance(item);
-                                        const hasPosition =
-                                            typeof item.latitude === 'number' &&
-                                            typeof item.longitude === 'number';
-
-                                        return (
-                                            <TouchableOpacity
-                                                style={[
-                                                    styles.historyItem,
-                                                    isDark && styles.darkHistoryItem,
-                                                ]}
-                                                disabled={!hasPosition}
-                                                onPress={() =>
-                                                    handleSelectLocation({
-                                                        latitude: item.latitude as number,
-                                                        longitude: item.longitude as number,
-                                                        lastUpdate: item.createdAt,
-                                                    })
-                                                }
-                                                activeOpacity={0.7}
-                                            >
-                                                <MaterialIcons
-                                                    name={appearance.icon as any}
-                                                    size={22}
-                                                    color={appearance.color}
-                                                    style={{ marginRight: 8 }}
-                                                />
-
-                                                <View style={{ flex: 1 }}>
-                                                    <Text
-                                                        style={[
-                                                            styles.historyItemTitle,
-                                                            isDark && styles.darkHistoryItemTitle,
-                                                        ]}
-                                                    >
-                                                        {item.title}
-                                                    </Text>
-
-                                                    <Text
-                                                        style={[
-                                                            styles.historyItemCoords,
-                                                            isDark && styles.darkHistoryItemCoords,
-                                                        ]}
-                                                    >
-                                                        {item.message}
-                                                    </Text>
-
-                                                    <Text
-                                                        style={[
-                                                            styles.historyItemDate,
-                                                            isDark && styles.darkHistoryItemDate,
-                                                        ]}
-                                                    >
-                                                        {formatTime(item.createdAt)}
-                                                    </Text>
-                                                </View>
-
-                                                {hasPosition && (
-                                                    <MaterialIcons
-                                                        name="chevron-right"
-                                                        size={20}
-                                                        color={isDark ? '#667384' : '#CCCCCC'}
-                                                    />
-                                                )}
-                                            </TouchableOpacity>
-                                        );
-                                    }}
-                                />
-                            )
-                        ) : dayData.routes.length === 0 ? (
-                            <Text style={emptyTextStyle}>
-                                Nenhuma rota registrada neste dia.
-                            </Text>
-                        ) : (
-                            <FlatList
-                                data={dayData.routes}
-                                keyExtractor={item => item.id}
-                                renderItem={({ item }) => (
-                                    <TouchableOpacity
-                                        style={[
-                                            styles.historyItem,
-                                            isDark && styles.darkHistoryItem,
-                                        ]}
-                                        onPress={() => handleSelectRoute(item)}
-                                        disabled={openingRouteId !== null}
-                                        activeOpacity={0.7}
-                                    >
-                                        <MaterialIcons
-                                            name="alt-route"
-                                            size={20}
-                                            color={isDark ? '#AEB8C5' : '#888'}
-                                            style={{ marginRight: 8 }}
-                                        />
-
-                                        <View style={{ flex: 1 }}>
-                                            <Text
-                                                style={[
-                                                    styles.historyItemTitle,
-                                                    isDark && styles.darkHistoryItemTitle,
-                                                ]}
-                                            >
-                                                {formatDistance(item.distanceKm)}
-                                                {item.finishedAt ? '' : ' · em andamento'}
-                                            </Text>
-
-                                            <Text
-                                                style={[
-                                                    styles.historyItemCoords,
-                                                    isDark && styles.darkHistoryItemCoords,
-                                                ]}
-                                            >
-                                                {formatRouteDuration(
-                                                    item.startedAt,
-                                                    item.finishedAt ?? new Date().toISOString()
-                                                )}
-                                                {' • '}máx. {item.maxSpeed} km/h
-                                            </Text>
-
-                                            <Text
-                                                style={[
-                                                    styles.historyItemDate,
-                                                    isDark && styles.darkHistoryItemDate,
-                                                ]}
-                                            >
-                                                {formatTime(item.startedAt)} até {item.finishedAt ? formatTime(item.finishedAt) : 'agora'}
-                                            </Text>
-                                        </View>
-
-                                        {openingRouteId === item.id ? (
-                                            <ActivityIndicator size="small" color={colors.primary} />
-                                        ) : (
-                                            <MaterialIcons
-                                                name="chevron-right"
-                                                size={20}
-                                                color={isDark ? '#667384' : '#CCCCCC'}
-                                            />
-                                        )}
-                                    </TouchableOpacity>
-                                )}
-                            />
-                        )}
+                    <View style={{ flex: 1 }}>
+                        {renderTab()}
                     </View>
                 </>
             )}
@@ -995,6 +889,54 @@ export default function History({ navigation }: Props) {
                 }}
                 onClose={() => setCalendarOpen(false)}
             />
+
+            {selectedTracker?.imei && (
+                <SaveTripModal
+                    visible={saveTarget !== null}
+                    trackerId={selectedTracker.id}
+                    imei={selectedTracker.imei}
+                    trip={saveTarget}
+                    defaultVehicle={savedList?.vehicle ?? 'carro'}
+                    onClose={() => setSaveTarget(null)}
+                    onSaved={handleSaved}
+                />
+            )}
+
+            {toast && (
+                <View
+                    accessibilityLiveRegion="polite"
+                    style={{
+                        position: 'absolute',
+                        left: 16,
+                        right: 16,
+                        bottom: 16,
+                        minHeight: 52,
+                        borderRadius: 12,
+                        paddingLeft: 16,
+                        paddingRight: 6,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 10,
+                        backgroundColor: '#1D2A1A',
+                    }}
+                >
+                    <MaterialIcons name="check" size={20} color="#8FD14F" />
+                    <Text numberOfLines={2} style={{ flex: 1, fontSize: 14, fontWeight: '600', color: '#FFFFFF' }}>
+                        {toast.text}
+                    </Text>
+                    <TouchableOpacity
+                        onPress={() => {
+                            const saved = toast.saved;
+
+                            setToast(null);
+                            redo(saved);
+                        }}
+                        style={{ height: 44, paddingHorizontal: 10, justifyContent: 'center' }}
+                    >
+                        <Text style={{ fontSize: 14, fontWeight: '800', color: '#8FD14F' }}>REFAZER</Text>
+                    </TouchableOpacity>
+                </View>
+            )}
         </View>
     );
 }

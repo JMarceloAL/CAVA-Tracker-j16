@@ -9,9 +9,9 @@
 //   GET  /api/geocode?q=&lat=&lng=&autocomplete=1
 //   GET  /api/geocode/reverse?lat=&lng=
 //   GET/PUT /api/tracker/:imei/vehicle
-//   GET/POST /api/tracker/:imei/saved-routes
-//   DELETE  /api/tracker/:imei/saved-routes/:id
-//   POST    /api/tracker/:imei/saved-routes/:id/guide  (refazer com passo a passo)
+//   GET/POST /api/tracker/:imei/saved-routes  (POST: rota traçada ou viagem do Histórico)
+//   PUT/DELETE /api/tracker/:imei/saved-routes/:id
+//   POST    /api/tracker/:imei/saved-routes/:id/guide  (refazer com passo a passo; reverse = volta)
 //
 // Servidor sem rotas (versão antiga ou sem a chave): 404/503; as telas
 // mostram o aviso em vez do conteúdo.
@@ -130,6 +130,8 @@ export type SavedRoute = {
     id: string;
     name: string;
     source: 'directions' | 'history';
+    /** Viagem do Histórico de onde veio (source "history"). */
+    sourceRouteId?: string | null;
     vehicle: RouteVehicle;
     distanceM: number;
     durationS: number | null;
@@ -151,6 +153,8 @@ export type SavedRouteGuide = {
     vehicle: RouteVehicle;
     profile: string;
     savedRoute: { id: string; name: string };
+    /** true = volta (do fim para o começo). Servidores antigos não mandam. */
+    reverse?: boolean;
     /** Partida longe do início: o primeiro trecho leva até lá. */
     approach: { distanceM: number } | null;
     origin: RoutePlace;
@@ -284,22 +288,61 @@ export async function saveTracedRoute(
     });
 }
 
+/**
+ * Salva uma viagem do Histórico (só terminada): o servidor guarda o
+ * caminho que o rastreador fez.
+ */
+export async function saveHistoryRoute(
+    imei: string,
+    input: { routeId: string; name: string; vehicle?: RouteVehicle; startLabel?: string; endLabel?: string }
+): Promise<SavedRoute> {
+    return apiFetch(`/tracker/${normalizeImei(imei)}/saved-routes`, 20000, {
+        method: 'POST',
+        body: {
+            fromRouteId: input.routeId,
+            name: input.name,
+            vehicle: input.vehicle,
+            startLabel: input.startLabel,
+            endLabel: input.endLabel,
+        },
+    });
+}
+
+/** Renomeia ou troca o veículo de uma rota salva. */
+export async function updateSavedRoute(
+    imei: string,
+    id: string,
+    changes: { name?: string; vehicle?: RouteVehicle }
+): Promise<SavedRoute> {
+    return apiFetch(`/tracker/${normalizeImei(imei)}/saved-routes/${encodeURIComponent(id)}`, undefined, {
+        method: 'PUT',
+        body: changes,
+    });
+}
+
 export async function deleteSavedRoute(imei: string, id: string): Promise<void> {
     await apiFetch(`/tracker/${normalizeImei(imei)}/saved-routes/${encodeURIComponent(id)}`, undefined, {
         method: 'DELETE',
     });
 }
 
-/** Refaz a rota salva com passo a passo, partindo de "from" (se dado). */
+/**
+ * Refaz a rota salva com passo a passo, partindo de "from" (se dado).
+ * reverse = fazer a volta (servidores antigos ignoram e fazem a ida:
+ * confira "reverse" na resposta).
+ */
 export async function guideSavedRoute(
     imei: string,
     id: string,
-    options: { from?: DirectionsPoint; vehicle?: RouteVehicle } = {}
+    options: { from?: DirectionsPoint; vehicle?: RouteVehicle; reverse?: boolean } = {}
 ): Promise<SavedRouteGuide> {
     const data: SavedRouteGuide = await apiFetch(
         `/tracker/${normalizeImei(imei)}/saved-routes/${encodeURIComponent(id)}/guide`,
         20000,
-        { method: 'POST', body: { from: options.from, vehicle: options.vehicle } }
+        {
+            method: 'POST',
+            body: { from: options.from, vehicle: options.vehicle, reverse: options.reverse ? true : undefined },
+        }
     );
 
     return { ...data, routes: Array.isArray(data?.routes) ? data.routes : [] };
