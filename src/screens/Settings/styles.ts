@@ -155,6 +155,31 @@ export const styles = StyleSheet.create({
     qrButton: {
         flexDirection: 'row',
         gap: 8,
+        marginTop: 6,
+    },
+    // Dica do QR: fica abaixo do botão (o inputHint sobe 6px para colar
+    // nos campos e, aqui, encostava no botão).
+    qrHint: {
+        fontSize: 12,
+        lineHeight: 17,
+        marginTop: 8,
+        textAlign: 'center',
+    },
+    // Separador "ou preencha manualmente" entre o QR e os campos.
+    orDivider: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        marginTop: 16,
+        marginBottom: 14,
+    },
+    orLine: {
+        flex: 1,
+        height: 1,
+    },
+    orText: {
+        fontSize: 12,
+        fontWeight: '600',
     },
     secondaryButton: {
         height: 46,

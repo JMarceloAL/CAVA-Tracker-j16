@@ -1065,9 +1065,15 @@ export default function SettingsScreen({
                                     Ler QR do servidor
                                 </Text>
                             </TouchableOpacity>
-                            <Text style={[styles.inputHint, { color: colors.textMuted }]}>
-                                No painel do servidor: Servidor › Conectar app. Configura a URL e a chave e traz os rastreadores. Ou preencha abaixo.
+                            <Text style={[styles.qrHint, { color: colors.textMuted }]}>
+                                No painel do servidor: Servidor › Conectar app. Configura a URL e a chave e traz os rastreadores.
                             </Text>
+
+                            <View style={styles.orDivider}>
+                                <View style={[styles.orLine, { backgroundColor: colors.border }]} />
+                                <Text style={[styles.orText, { color: colors.textMuted }]}>ou preencha manualmente</Text>
+                                <View style={[styles.orLine, { backgroundColor: colors.border }]} />
+                            </View>
 
                             <Text style={[styles.inputLabel, { color: colors.textMuted }]}>URL da API</Text>
                             <TextInput

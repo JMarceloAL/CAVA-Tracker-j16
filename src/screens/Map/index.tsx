@@ -30,7 +30,7 @@ import TrackerMap, {
 
 import TrackerDropdown from '../../components/TrackerDropdown';
 
-import MapControls, { ExternalMapButton } from '../../components/MapControls';
+import MapControls, { ExternalMapButton, RouteToTrackerButton } from '../../components/MapControls';
 
 import { CONTROLS_BOTTOM } from '../../components/MapControls/styles';
 
@@ -1396,6 +1396,17 @@ export default function MapScreen() {
                         handleOpenExternalMap
                     }
                 />
+
+                {selectedTracker?.imei && (
+                    <RouteToTrackerButton
+                        onPress={() =>
+                            navigation.navigate('Rotas', {
+                                destinationTrackerId: selectedTracker.id,
+                                nonce: Date.now(),
+                            })
+                        }
+                    />
+                )}
 
                 {location && (
                     <RecenterButton

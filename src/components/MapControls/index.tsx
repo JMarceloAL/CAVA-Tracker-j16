@@ -11,6 +11,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import FontAwesome from '@expo/vector-icons/FontAwesome';
 import Octicons from '@expo/vector-icons/Octicons';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 
 import { useTheme } from '../../contexts/ThemeContext';
 import { styles } from './styles';
@@ -231,6 +232,22 @@ export function ExternalMapButton({ onPress }: { onPress: () => void }) {
                     marginTop: 3,
                 }}
             />
+        </TouchableOpacity>
+    );
+}
+
+/** Atalho do Mapa para a tela Rotas: rota daqui até o rastreador. */
+export function RouteToTrackerButton({ onPress }: { onPress: () => void }) {
+    const { colors } = useTheme();
+
+    return (
+        <TouchableOpacity
+            style={[styles.fab, { left: 72, backgroundColor: colors.primary }]}
+            onPress={onPress}
+            activeOpacity={0.8}
+            accessibilityLabel="Traçar rota até o rastreador"
+        >
+            <MaterialCommunityIcons name="directions" size={26} color="white" />
         </TouchableOpacity>
     );
 }

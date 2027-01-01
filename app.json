@@ -2,7 +2,7 @@
   "expo": {
     "name": "CAVA TJ16",
     "slug": "cavalleta-tracker-j16",
-    "version": "1.0.11",
+    "version": "1.0.12",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -54,6 +54,12 @@
         {
           "cameraPermission": "Permita o acesso à câmera para ler o QR code do servidor.",
           "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Permita a localização para traçar rotas a partir de onde você está."
         }
       ]
     ],

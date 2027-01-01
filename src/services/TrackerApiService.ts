@@ -91,3 +91,23 @@ export {
     type ApiCommandSession,
     type ApiCommandStatus,
 } from './api/commands';
+export {
+    fetchRoutingStatus,
+    fetchTrackerVehicle,
+    reverseGeocode,
+    saveTrackerVehicle,
+    searchAddress,
+    traceRoute,
+    type DirectionsPoint,
+    type DirectionsRequest,
+    type DirectionsResponse,
+    type GeocodePlace,
+    type LngLat,
+    type RouteManeuver,
+    type RoutePlace,
+    type RouteStep,
+    type RouteVehicle,
+    type RouteWayType,
+    type RoutingStatus,
+    type TracedRoute,
+} from './api/routing';

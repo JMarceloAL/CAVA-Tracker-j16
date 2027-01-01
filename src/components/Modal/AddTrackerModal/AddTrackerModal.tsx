@@ -14,6 +14,13 @@ import { styles } from './styles';
 import { normalizeToE164 } from '../../../utils/phone';
 import { useTheme } from '../../../contexts/ThemeContext';
 import { PopIn } from '../../Motion';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import {
+    fetchTrackerVehicle,
+    saveTrackerVehicle,
+    type RouteVehicle,
+} from '../../../services/TrackerApiService';
+import { VEHICLES } from '../../../utils/routing';
 
 // IMEI padrão tem 15 dígitos (etiqueta do aparelho / resposta do PARAM#).
 const IMEI_LENGTH = 15;
@@ -41,6 +48,12 @@ interface Props {
 
     submitLabel?: string;
 
+    /**
+     * Ao editar um rastreador com IMEI: mostra o tipo de veículo (padrão
+     * da tela Rotas, guardado no servidor). Servidor sem rotas: some.
+     */
+    vehicleImei?: string;
+
 }
 
 export default function AddTrackerModal({
@@ -61,6 +74,8 @@ export default function AddTrackerModal({
 
     submitLabel = 'Adicionar',
 
+    vehicleImei,
+
 }: Props) {
 
     const { isDark, colors } = useTheme();
@@ -68,6 +83,32 @@ export default function AddTrackerModal({
     const [phone, setPhone] = useState(initialPhone);
     const [imei, setImei] = useState(initialImei);
     const [loading, setLoading] = useState(false);
+
+    // Tipo de veículo: o lido do servidor e o escolhido (null = não mostra).
+    const [savedVehicle, setSavedVehicle] = useState<RouteVehicle | null>(null);
+    const [vehicle, setVehicle] = useState<RouteVehicle | null>(null);
+
+    useEffect(() => {
+        setSavedVehicle(null);
+        setVehicle(null);
+
+        if (!visible || !vehicleImei) return;
+
+        let alive = true;
+
+        fetchTrackerVehicle(vehicleImei)
+            .then(value => {
+                if (!alive) return;
+
+                setSavedVehicle(value);
+                setVehicle(value);
+            })
+            .catch(() => undefined);
+
+        return () => {
+            alive = false;
+        };
+    }, [visible, vehicleImei]);
 
     useEffect(() => {
         setName(initialName);
@@ -104,6 +145,18 @@ export default function AddTrackerModal({
 
         try {
             setLoading(true);
+
+            if (vehicleImei && vehicle && vehicle !== savedVehicle) {
+                try {
+                    await saveTrackerVehicle(vehicleImei, vehicle);
+                } catch (error) {
+                    Alert.alert(
+                        'Tipo de veículo',
+                        error instanceof Error ? error.message : 'Não foi possível salvar o tipo de veículo.'
+                    );
+                }
+            }
+
             await onAdd(
                 name,
                 phone !== '' ? normalizeToE164(phone) : '',
@@ -213,6 +266,41 @@ export default function AddTrackerModal({
                             <Text style={hintStyle}>
                                 Usado para acompanhar em tempo real pelo servidor. Se já souber (etiqueta do aparelho ou caixa), o app não precisa enviar SMS.
                             </Text>
+
+                            {vehicle && (
+                                <>
+                                    <Text style={[hintStyle, { marginTop: 4, marginBottom: 6, fontWeight: '700' }]}>Tipo de veículo</Text>
+                                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 4 }}>
+                                        {VEHICLES.map(item => {
+                                            const on = item.id === vehicle;
+
+                                            return (
+                                                <TouchableOpacity
+                                                    key={item.id}
+                                                    onPress={() => setVehicle(item.id)}
+                                                    accessibilityLabel={item.name}
+                                                    accessibilityState={{ selected: on }}
+                                                    style={{
+                                                        width: 44,
+                                                        height: 40,
+                                                        borderRadius: 10,
+                                                        borderWidth: 1,
+                                                        borderColor: on ? colors.primary : colors.border,
+                                                        backgroundColor: on ? colors.surfaceAlt : colors.surface,
+                                                        alignItems: 'center',
+                                                        justifyContent: 'center',
+                                                    }}
+                                                >
+                                                    <MaterialCommunityIcons name={item.icon} size={22} color={on ? colors.primary : colors.textMuted} />
+                                                </TouchableOpacity>
+                                            );
+                                        })}
+                                    </View>
+                                    <Text style={[hintStyle, { marginBottom: 12 }]}>
+                                        {VEHICLES.find(item => item.id === vehicle)?.name} · vem marcado ao traçar rotas; dá para trocar em cada rota.
+                                    </Text>
+                                </>
+                            )}
 
                             <TouchableOpacity style={[styles.primaryButton, { backgroundColor: colors.primary }]} onPress={handleAdd} disabled={loading}>
                                 <Text style={styles.primaryButtonText}>{submitLabel}</Text>

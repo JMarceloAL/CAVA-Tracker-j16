@@ -510,6 +510,7 @@ export default function Home({ navigation, route }: Props) {
                 initialName={editingTracker?.name ?? ''}
                 initialPhone={editingTracker ? toLocalPhone(editingTracker.phone) : ''}
                 initialImei={editingTracker?.imei ?? ''}
+                vehicleImei={editingTracker?.imei || undefined}
                 title={editingTracker ? 'Editar Rastreador' : 'Novo Rastreador'}
                 submitLabel={editingTracker ? 'Salvar' : 'Adicionar'}
             />
