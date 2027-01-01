@@ -6,7 +6,6 @@ import TabNavigator from '../TabNavigator/TabNavigator'; import SettingsScreen f
 import InfoScreen from '../../screens/Info'; import { logout } from '../../services/storage/authStorage';
 import AlertsScreen from '../../screens/Alerts';
 import ReportsScreen from '../../screens/Reports';
-import RoutesScreen from '../../screens/Routes';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useRealTime } from '../../contexts/RealTimeContext';
 import { useTrackerServiceProvider } from '../../contexts/TrackerServiceContext';
@@ -63,17 +62,6 @@ export default function DrawerNavigator() {
                 options={{
                     drawerIcon: ({ color, size }) => (
                         <MaterialIcons name="home" color={color} size={size} />
-                    ),
-                }}
-            />
-
-            {/* ITEM: ROTAS */}
-            <Drawer.Screen
-                name="Rotas"
-                component={RoutesScreen}
-                options={{
-                    drawerIcon: ({ color, size }) => (
-                        <MaterialIcons name="directions" color={color} size={size} />
                     ),
                 }}
             />

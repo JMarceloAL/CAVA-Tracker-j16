@@ -1,14 +1,17 @@
 // src/services/api/routing.ts
 //
 // Rotas pelo servidor (OpenRouteService fica no servidor; a chave nunca
-// vem para o app): traçar, buscar endereço, endereço de um ponto e o
-// tipo de veículo padrão de cada rastreador.
+// vem para o app): traçar, buscar endereço, endereço de um ponto, o
+// tipo de veículo padrão de cada rastreador e as rotas salvas.
 //
 //   GET  /api/routing/status
 //   POST /api/directions
 //   GET  /api/geocode?q=&lat=&lng=&autocomplete=1
 //   GET  /api/geocode/reverse?lat=&lng=
 //   GET/PUT /api/tracker/:imei/vehicle
+//   GET/POST /api/tracker/:imei/saved-routes
+//   DELETE  /api/tracker/:imei/saved-routes/:id
+//   POST    /api/tracker/:imei/saved-routes/:id/guide  (refazer com passo a passo)
 //
 // Servidor sem rotas (versão antiga ou sem a chave): 404/503; as telas
 // mostram o aviso em vez do conteúdo.
@@ -122,6 +125,39 @@ export type GeocodePlace = {
     coordinates: LngLat;
 };
 
+/** Rota salva de um rastreador (a lista vem sem a linha inteira). */
+export type SavedRoute = {
+    id: string;
+    name: string;
+    source: 'directions' | 'history';
+    vehicle: RouteVehicle;
+    distanceM: number;
+    durationS: number | null;
+    start: { coordinates: LngLat; label: string };
+    end: { coordinates: LngLat; label: string };
+    createdAt: string;
+    /** Poucos pontos da linha, para desenhar uma prévia. */
+    preview?: LngLat[];
+};
+
+export type SavedRouteList = {
+    vehicle: RouteVehicle;
+    max: number;
+    routes: SavedRoute[];
+};
+
+/** Resposta de "refazer" uma rota salva: o mesmo formato de routes[] do /directions. */
+export type SavedRouteGuide = {
+    vehicle: RouteVehicle;
+    profile: string;
+    savedRoute: { id: string; name: string };
+    /** Partida longe do início: o primeiro trecho leva até lá. */
+    approach: { distanceM: number } | null;
+    origin: RoutePlace;
+    destination: RoutePlace;
+    routes: TracedRoute[];
+};
+
 // ============================================================
 // CHAMADAS
 // ============================================================
@@ -200,4 +236,71 @@ export async function saveTrackerVehicle(imei: string, vehicle: RouteVehicle): P
     });
 
     return data?.vehicle ?? vehicle;
+}
+
+// ============================================================
+// ROTAS SALVAS (por rastreador)
+// ============================================================
+
+/**
+ * Rotas salvas do rastreador (mais novas primeiro). null = servidor sem a
+ * função (versão antiga).
+ */
+export async function fetchSavedRoutes(imei: string): Promise<SavedRouteList | null> {
+    try {
+        const data = await apiFetch(`/tracker/${normalizeImei(imei)}/saved-routes`, 10000);
+
+        return {
+            vehicle: data?.vehicle ?? 'carro',
+            max: Number(data?.max) || 50,
+            routes: Array.isArray(data?.routes) ? data.routes : [],
+        };
+    } catch (error: any) {
+        if (error?.status === 404) {
+            return null;
+        }
+
+        throw error;
+    }
+}
+
+/**
+ * Salva uma rota traçada (o id vem de routes[] do /directions e vale
+ * 30 min no servidor).
+ */
+export async function saveTracedRoute(
+    imei: string,
+    input: { directionsId: string; name: string; vehicle?: RouteVehicle; startLabel?: string; endLabel?: string }
+): Promise<SavedRoute> {
+    return apiFetch(`/tracker/${normalizeImei(imei)}/saved-routes`, 15000, {
+        method: 'POST',
+        body: {
+            fromDirectionsId: input.directionsId,
+            name: input.name,
+            vehicle: input.vehicle,
+            startLabel: input.startLabel,
+            endLabel: input.endLabel,
+        },
+    });
+}
+
+export async function deleteSavedRoute(imei: string, id: string): Promise<void> {
+    await apiFetch(`/tracker/${normalizeImei(imei)}/saved-routes/${encodeURIComponent(id)}`, undefined, {
+        method: 'DELETE',
+    });
+}
+
+/** Refaz a rota salva com passo a passo, partindo de "from" (se dado). */
+export async function guideSavedRoute(
+    imei: string,
+    id: string,
+    options: { from?: DirectionsPoint; vehicle?: RouteVehicle } = {}
+): Promise<SavedRouteGuide> {
+    const data: SavedRouteGuide = await apiFetch(
+        `/tracker/${normalizeImei(imei)}/saved-routes/${encodeURIComponent(id)}/guide`,
+        20000,
+        { method: 'POST', body: { from: options.from, vehicle: options.vehicle } }
+    );
+
+    return { ...data, routes: Array.isArray(data?.routes) ? data.routes : [] };
 }

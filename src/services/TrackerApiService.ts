@@ -92,9 +92,13 @@ export {
     type ApiCommandStatus,
 } from './api/commands';
 export {
+    deleteSavedRoute,
     fetchRoutingStatus,
+    fetchSavedRoutes,
     fetchTrackerVehicle,
+    guideSavedRoute,
     reverseGeocode,
+    saveTracedRoute,
     saveTrackerVehicle,
     searchAddress,
     traceRoute,
@@ -109,5 +113,8 @@ export {
     type RouteVehicle,
     type RouteWayType,
     type RoutingStatus,
+    type SavedRoute,
+    type SavedRouteGuide,
+    type SavedRouteList,
     type TracedRoute,
 } from './api/routing';

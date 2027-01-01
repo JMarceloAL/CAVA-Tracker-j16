@@ -1400,7 +1400,7 @@ export default function MapScreen() {
                 {selectedTracker?.imei && (
                     <RouteToTrackerButton
                         onPress={() =>
-                            navigation.navigate('Rotas', {
+                            navigation.navigate('RoutesScreen', {
                                 destinationTrackerId: selectedTracker.id,
                                 nonce: Date.now(),
                             })

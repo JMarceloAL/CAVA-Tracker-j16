@@ -1,31 +1,31 @@
 // src/screens/Routes/index.tsx
 //
-// Tela Rotas › Traçar (protótipo "app-Tracar"): DE / PARA (minha
-// localização, rastreador, endereço ou ponto no mapa), o mapa com a
-// rota, o resumo (tempo, distância, chegada, quanto é ciclovia na
-// bicicleta) e o passo a passo.
-//
-//   - O tipo de veículo vem marcado com o padrão do rastreador da rota
-//     (servidor, /api/tracker/:imei/vehicle). Trocar aqui vale só para
-//     esta rota ("Voltar ao padrão"); o padrão muda ao editar o
-//     rastreador na tela Início.
+// Aba Rotas (depois do Mapa): planejar e iniciar uma rota.
+//   - mapa na tela inteira com a rota (e as alternativas em cinza, com o
+//     tempo de cada uma; tocar escolhe);
+//   - cartão de cima: DE / PARA (tocar abre "Para onde?") e inverter;
+//   - botões da direita: ver a rota inteira e centralizar em mim;
+//   - painel de baixo: tempo, distância, chegada e a via principal;
+//     opções de rota; tipo de veículo (vem marcado o padrão do
+//     rastreador; a troca vale só para esta rota); sem pedágio; "Iniciar
+//     rota" (navegação guiada, NavigationModal) e "Salvar" (rotas salvas
+//     no servidor, por rastreador).
 //   - O traçado é feito pelo servidor (OpenRouteService; a chave fica
-//     lá). Rastreador na rota = posição atual dele no servidor.
-//   - Navegação guiada e rotas salvas entram nas próximas fases.
+//     lá). Rastreador na rota = posição atual dele no servidor. Rota
+//     salva no destino = refeita pelo servidor a partir da origem.
 //
-// Aberta pelo menu ou pelo Mapa ("Rota até aqui": params com o
+// Aberta pela aba ou pelo Mapa ("Rota até aqui": params com o
 // rastreador de destino).
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
+    Alert,
     ScrollView,
-    Switch,
     Text,
     TouchableOpacity,
     View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useFocusEffect, useRoute } from '@react-navigation/native';
 import * as Location from 'expo-location';
@@ -38,20 +38,21 @@ import {
     type CameraRef,
 } from '@maplibre/maplibre-react-native';
 
-import ScreenHeader from '../../components/ScreenHeader';
 import ApiRequiredNotice from '../../components/ApiRequiredNotice';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useStoredTrackers } from '../../hooks/useStoredTrackers';
-import type { DrawerScreenRoute } from '../../routes/types';
+import type { TabScreenRoute } from '../../routes/types';
 import { getLastLocation } from '../../services/storage/LastlocationStorage';
 import { useApiConfig } from '../../services/storage/apiConfigStorage';
+import { addRecentPlace } from '../../services/storage/recentPlacesStorage';
 import {
     fetchRoutingStatus,
     fetchTrackerVehicle,
+    guideSavedRoute,
+    saveTracedRoute,
     traceRoute,
     type DirectionsPoint,
     type DirectionsResponse,
-    type GeocodePlace,
     type LngLat,
     type RouteVehicle,
     type RoutingStatus,
@@ -65,41 +66,36 @@ import {
     formatMeters,
     mainRoad,
     vehicleInfo,
+    VEHICLES,
 } from '../../utils/routing';
 import {
-    AddressSearchModal,
-    MapPointModal,
-    StepsModal,
-    TrackerPickerModal,
-    VehicleSheet,
-} from './pickers';
+    ALTERNATIVE_COLOR,
+    CYCLE_COLOR,
+    ME_BLUE,
+    ME_BLUE_RING,
+    STREET_COLOR,
+    shade,
+    soft,
+} from './colors';
+import DestinationModal from './DestinationModal';
+import NavigationModal from './NavigationModal';
+import { MapPointModal, SaveRouteModal, StepsModal } from './pickers';
+import type { Field, LatLng, Side } from './types';
 
 const TRACE_DELAY_MS = 400;
-const ALTERNATIVE_COLOR = '#8A96A3';
-const STREET_COLOR = '#E08A1E';
-const CYCLE_COLOR = '#2E8B57';
+const BRASILIA: LngLat = [-47.8825, -15.7942];
 
 // ------------------------------------------------------------------
 // TIPOS E AUXILIARES
 // ------------------------------------------------------------------
-
-/** O que vai em DE / PARA. */
-type Field =
-    | { kind: 'mine' }
-    | { kind: 'tracker'; trackerId: string }
-    | { kind: 'address'; place: GeocodePlace }
-    | { kind: 'point'; place: GeocodePlace }
-    | { kind: 'empty' };
-
-type Side = 'origin' | 'destination';
-
-type LatLng = { latitude: number; longitude: number };
 
 type MyPosition =
     | { state: 'idle' }
     | { state: 'loading' }
     | { state: 'ok'; latitude: number; longitude: number; accuracy: number | null }
     | { state: 'error'; message: string };
+
+type SavedGuideInfo = { approachM: number | null };
 
 function boundsOf(points: LngLat[]): [number, number, number, number] | null {
     if (points.length === 0) return null;
@@ -141,13 +137,22 @@ function routeSegments(route: TracedRoute, bicycle: boolean) {
     };
 }
 
+/** "Mais rápida" (a primeira), "Mais curta" ou "Alternativa". */
+function optionLabel(routes: TracedRoute[], index: number): string {
+    if (index === 0) return 'Mais rápida';
+
+    const shortest = routes.reduce((best, r, i) => (r.distanceM < routes[best].distanceM ? i : best), 0);
+
+    return index === shortest ? 'Mais curta' : 'Alternativa';
+}
+
 // ------------------------------------------------------------------
 // TELA
 // ------------------------------------------------------------------
 
 export default function RoutesScreen() {
     const { colors, isDark } = useTheme();
-    const route = useRoute<DrawerScreenRoute<'Rotas'>>();
+    const route = useRoute<TabScreenRoute<'RoutesScreen'>>();
     const { trackers, selectedTracker } = useStoredTrackers();
     const { config: apiConfig, loaded: apiLoaded } = useApiConfig();
 
@@ -155,7 +160,6 @@ export default function RoutesScreen() {
 
     const [origin, setOrigin] = useState<Field>({ kind: 'mine' });
     const [destination, setDestination] = useState<Field>({ kind: 'empty' });
-    const [active, setActive] = useState<Side>('destination');
     const [startedWithTracker, setStartedWithTracker] = useState(false);
 
     const [myPosition, setMyPosition] = useState<MyPosition>({ state: 'idle' });
@@ -166,15 +170,24 @@ export default function RoutesScreen() {
     const [avoidTolls, setAvoidTolls] = useState(false);
 
     const [result, setResult] = useState<DirectionsResponse | null>(null);
+    const [guideInfo, setGuideInfo] = useState<SavedGuideInfo | null>(null);
     const [chosenIndex, setChosenIndex] = useState(0);
     const [tracing, setTracing] = useState(false);
     const [traceError, setTraceError] = useState<string | null>(null);
     const [refresh, setRefresh] = useState(0);
 
-    const [picker, setPicker] = useState<'address' | 'point' | 'tracker' | 'vehicle' | 'steps' | null>(null);
+    const [picker, setPicker] = useState<'where' | 'point' | 'steps' | 'save' | null>(null);
+    const [pickSide, setPickSide] = useState<Side>('destination');
+    const [navigating, setNavigating] = useState(false);
+    const [sheetOpen, setSheetOpen] = useState(true);
+
+    const [topHeight, setTopHeight] = useState(130);
+    const [sheetHeight, setSheetHeight] = useState(260);
 
     const cameraRef = useRef<CameraRef>(null);
     const traceTurn = useRef(0);
+
+    const strong = shade(colors.primary);
 
     // ---------------- servidor com rotas? ----------------
 
@@ -198,7 +211,7 @@ export default function RoutesScreen() {
 
     const routingOn = status !== 'loading' && status !== 'error' && status !== null && status.configured;
 
-    // ---------------- abertura (menu ou Mapa) ----------------
+    // ---------------- abertura (aba ou Mapa) ----------------
 
     const paramTracker = route.params?.destinationTrackerId;
     const paramNonce = route.params?.nonce;
@@ -209,10 +222,11 @@ export default function RoutesScreen() {
             setDestination({ kind: 'tracker', trackerId: paramTracker });
             setChosenVehicle(null);
             setStartedWithTracker(true);
+            setSheetOpen(true);
         }
     }, [paramTracker, paramNonce]);
 
-    // Sem destino: o rastreador selecionado (como no protótipo).
+    // Sem destino: o rastreador selecionado.
     useEffect(() => {
         if (!startedWithTracker && destination.kind === 'empty' && selectedTracker?.imei) {
             setDestination({ kind: 'tracker', trackerId: selectedTracker.id });
@@ -222,16 +236,14 @@ export default function RoutesScreen() {
 
     // ---------------- minha localização ----------------
 
-    const usesMine = origin.kind === 'mine' || destination.kind === 'mine';
-
     const locateMe = useCallback(async () => {
-        setMyPosition({ state: 'loading' });
+        setMyPosition(previous => (previous.state === 'ok' ? previous : { state: 'loading' }));
 
         try {
             const permission = await Location.requestForegroundPermissionsAsync();
 
             if (permission.status !== 'granted') {
-                setMyPosition({ state: 'error', message: 'Permita a localização do celular ou escolha outro ponto.' });
+                setMyPosition({ state: 'error', message: 'Permita a localização do celular ou escolha outro ponto de saída.' });
                 return;
             }
 
@@ -248,14 +260,16 @@ export default function RoutesScreen() {
         }
     }, []);
 
-    // Pede a posição ao entrar na tela (e ao voltar para ela).
+    // Pede a posição ao entrar na aba (e ao voltar para ela).
     useFocusEffect(
         useCallback(() => {
-            if (usesMine && routingOn) {
+            if (routingOn && !navigating) {
                 void locateMe();
             }
-        }, [usesMine, routingOn, locateMe])
+        }, [routingOn, navigating, locateMe])
     );
+
+    const me: LatLng | null = myPosition.state === 'ok' ? myPosition : null;
 
     // ---------------- rastreadores ----------------
 
@@ -307,7 +321,12 @@ export default function RoutesScreen() {
             .catch(() => undefined);
     }, [routingOn, routeTracker, defaults]);
 
-    const trackerDefault = routeTracker?.imei ? defaults[routeTracker.imei] ?? null : null;
+    const savedDestination = destination.kind === 'saved' ? destination : null;
+    const trackerDefault: RouteVehicle | null = savedDestination
+        ? savedDestination.vehicle
+        : routeTracker?.imei
+            ? defaults[routeTracker.imei] ?? null
+            : null;
     const vehicle: RouteVehicle = chosenVehicle ?? trackerDefault ?? result?.vehicle ?? 'carro';
     const vehicleData = vehicleInfo(vehicle);
 
@@ -316,9 +335,7 @@ export default function RoutesScreen() {
     function toPoint(field: Field): DirectionsPoint | null {
         switch (field.kind) {
             case 'mine':
-                return myPosition.state === 'ok'
-                    ? { latitude: myPosition.latitude, longitude: myPosition.longitude, label: 'Minha localização' }
-                    : null;
+                return me ? { latitude: me.latitude, longitude: me.longitude, label: 'Minha localização' } : null;
             case 'tracker': {
                 const tracker = trackerById(field.trackerId);
 
@@ -331,6 +348,8 @@ export default function RoutesScreen() {
                     latitude: field.place.coordinates[1],
                     label: field.place.label,
                 };
+            case 'saved':
+                return { longitude: field.end[0], latitude: field.end[1], label: field.name };
             default:
                 return null;
         }
@@ -339,12 +358,23 @@ export default function RoutesScreen() {
     const originPoint = toPoint(origin);
     const destinationPoint = toPoint(destination);
     const tolls = avoidTolls && vehicleData.motorized;
-    const traceKey = JSON.stringify({ originPoint, destinationPoint, chosenVehicle, tolls, refresh });
+    // Minha posição arredondada (~10 m): o GPS oscilando não retraça a rota.
+    const roundedOrigin =
+        origin.kind === 'mine' && me ? `${me.latitude.toFixed(4)},${me.longitude.toFixed(4)}` : originPoint;
+    const traceKey = JSON.stringify({
+        roundedOrigin,
+        destinationPoint,
+        saved: savedDestination ? `${savedDestination.imei}:${savedDestination.routeId}` : null,
+        chosenVehicle,
+        tolls,
+        refresh,
+    });
 
     useEffect(() => {
         if (!routingOn || !originPoint || !destinationPoint) {
             traceTurn.current++;
             setResult(null);
+            setGuideInfo(null);
             setTraceError(null);
             setTracing(false);
             return;
@@ -357,22 +387,45 @@ export default function RoutesScreen() {
 
         const timer = setTimeout(async () => {
             try {
-                const response = await traceRoute({
-                    origin: originPoint,
-                    destination: destinationPoint,
-                    vehicle: chosenVehicle ?? undefined,
-                    avoidTolls: tolls,
-                    alternatives: true,
-                });
+                let response: DirectionsResponse;
+                let guide: SavedGuideInfo | null = null;
+
+                if (savedDestination) {
+                    const answer = await guideSavedRoute(savedDestination.imei, savedDestination.routeId, {
+                        from: originPoint,
+                        vehicle: chosenVehicle ?? undefined,
+                    });
+
+                    response = {
+                        vehicle: answer.vehicle,
+                        vehicleSource: 'request',
+                        profile: answer.profile,
+                        origin: answer.origin,
+                        destination: { ...answer.destination, label: savedDestination.name },
+                        stops: [],
+                        routes: answer.routes,
+                    };
+                    guide = { approachM: answer.approach?.distanceM ?? null };
+                } else {
+                    response = await traceRoute({
+                        origin: originPoint,
+                        destination: destinationPoint,
+                        vehicle: chosenVehicle ?? undefined,
+                        avoidTolls: tolls,
+                        alternatives: true,
+                    });
+                }
 
                 if (mine !== traceTurn.current) return;
 
                 setResult(response);
+                setGuideInfo(guide);
                 setChosenIndex(0);
             } catch (failure) {
                 if (mine !== traceTurn.current) return;
 
                 setResult(null);
+                setGuideInfo(null);
                 setTraceError(failure instanceof Error ? failure.message : 'Não foi possível traçar a rota.');
             } finally {
                 if (mine === traceTurn.current) setTracing(false);
@@ -392,55 +445,63 @@ export default function RoutesScreen() {
     function fieldPosition(field: Field): LatLng | null {
         switch (field.kind) {
             case 'mine':
-                return myPosition.state === 'ok' ? myPosition : null;
+                return me;
             case 'tracker':
                 return trackerPositions[field.trackerId] ?? null;
             case 'address':
             case 'point':
                 return { longitude: field.place.coordinates[0], latitude: field.place.coordinates[1] };
+            case 'saved':
+                return { longitude: field.end[0], latitude: field.end[1] };
             default:
                 return null;
         }
     }
 
-    const pinA: LngLat | null = result
-        ? result.origin.coordinates
-        : (() => {
-            const p = fieldPosition(origin);
-            return p ? [p.longitude, p.latitude] : null;
-        })();
-    const pinB: LngLat | null = result
-        ? result.destination.coordinates
-        : (() => {
-            const p = fieldPosition(destination);
-            return p ? [p.longitude, p.latitude] : null;
-        })();
+    const asLngLat = (p: LatLng | null): LngLat | null => (p ? [p.longitude, p.latitude] : null);
+    const pinA: LngLat | null = result ? result.origin.coordinates : asLngLat(fieldPosition(origin));
+    const pinB: LngLat | null = result ? result.destination.coordinates : asLngLat(fieldPosition(destination));
+    const meLngLat = asLngLat(me);
 
-    const fitKey = result
-        ? `r:${result.routes.map(r => r.id).join(',')}:${chosenIndex}`
-        : `p:${pinA?.join(',')}|${pinB?.join(',')}`;
+    const padding = useMemo(
+        () => ({ top: topHeight + 30, right: 70, bottom: sheetHeight + 30, left: 40 }),
+        [topHeight, sheetHeight]
+    );
 
-    useEffect(() => {
-        const points: LngLat[] = chosen
-            ? (result?.routes ?? []).flatMap(r => r.geometry)
+    const fitAll = useCallback(() => {
+        const points: LngLat[] = result?.routes.length
+            ? result.routes.flatMap(r => r.geometry)
             : ([pinA, pinB].filter(Boolean) as LngLat[]);
 
         if (points.length === 1) {
-            cameraRef.current?.easeTo({ center: points[0], zoom: 14, duration: 600 });
+            cameraRef.current?.easeTo({ center: points[0], zoom: 14, padding, duration: 600 });
             return;
         }
 
         const bounds = boundsOf(points);
 
         if (bounds) {
-            cameraRef.current?.fitBounds(bounds, {
-                padding: { top: 40, right: 40, bottom: 40, left: 40 },
-                duration: 700,
-            });
+            cameraRef.current?.fitBounds(bounds, { padding, duration: 700 });
         }
-        // fitKey resume pontos e rota.
+    }, [result, pinA, pinB, padding]);
+
+    const fitKey = result
+        ? `r:${result.routes.map(r => r.id).join(',')}`
+        : `p:${pinA?.join(',')}|${pinB?.join(',')}`;
+
+    useEffect(() => {
+        if (!navigating) fitAll();
+        // fitKey resume pontos e rota; o painel mudando de altura também reenquadra.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [fitKey]);
+    }, [fitKey, sheetOpen]);
+
+    function centerOnMe() {
+        if (meLngLat) {
+            cameraRef.current?.easeTo({ center: meLngLat, zoom: 15.5, padding, duration: 600 });
+        }
+
+        void locateMe();
+    }
 
     const alternatives = useMemo(() => ({
         type: 'FeatureCollection' as const,
@@ -460,42 +521,30 @@ export default function RoutesScreen() {
 
     // ---------------- campos ----------------
 
-    function setField(side: Side, field: Field) {
-        if (side === 'origin') setOrigin(field);
-        else setDestination(field);
+    function openWhere(side: Side) {
+        setPickSide(side);
+        setPicker('where');
     }
 
-    function activeField(): Field {
-        return active === 'origin' ? origin : destination;
+    function pick(field: Field) {
+        if (pickSide === 'origin') {
+            setOrigin(field);
+        } else {
+            setDestination(field);
+        }
+
+        if (field.kind === 'tracker' || field.kind === 'saved') setChosenVehicle(null);
+        if (field.kind === 'mine') void locateMe();
+
+        setPicker(null);
+        setSheetOpen(true);
     }
 
     function swap() {
+        if (destination.kind === 'saved') return;
+
         setOrigin(destination);
         setDestination(origin);
-    }
-
-    function chooseKind(kind: 'mine' | 'tracker' | 'address' | 'point') {
-        if (kind === 'mine') {
-            setField(active, { kind: 'mine' });
-
-            if (myPosition.state !== 'ok') void locateMe();
-            return;
-        }
-
-        setPicker(kind);
-    }
-
-    /** Perto de onde buscar endereços: minha posição ou a do rastreador. */
-    function nearPoint(): LatLng | null {
-        if (myPosition.state === 'ok') return myPosition;
-
-        for (const field of [origin, destination]) {
-            const position = fieldPosition(field);
-
-            if (position) return position;
-        }
-
-        return null;
     }
 
     function describe(field: Field): { title: string; sub: string | null } {
@@ -504,117 +553,116 @@ export default function RoutesScreen() {
                 return {
                     title: 'Minha localização',
                     sub:
-                        myPosition.state === 'ok'
-                            ? `GPS do celular${myPosition.accuracy ? ` · precisão de ${Math.round(myPosition.accuracy)} m` : ''}`
-                            : myPosition.state === 'loading'
-                                ? 'Lendo o GPS do celular…'
-                                : myPosition.state === 'error'
-                                    ? myPosition.message
-                                    : 'GPS do celular',
+                        myPosition.state === 'loading'
+                            ? 'Lendo o GPS do celular…'
+                            : myPosition.state === 'error'
+                                ? myPosition.message
+                                : null,
                 };
             case 'tracker': {
                 const tracker = trackerById(field.trackerId);
 
                 if (!tracker) return { title: 'Rastreador', sub: 'Escolha o rastreador.' };
 
-                return {
-                    title: tracker.name,
-                    sub: tracker.imei ? 'Rastreador · posição atual no servidor' : 'Sem IMEI: a rota precisa do servidor.',
-                };
+                return { title: tracker.name, sub: tracker.imei ? 'posição atual' : 'Sem IMEI: a rota precisa do servidor.' };
             }
             case 'address':
-                return { title: field.place.label, sub: 'Endereço' };
+                return { title: field.place.label.split(',')[0], sub: field.place.label.split(',').slice(1).join(',').trim() || null };
             case 'point':
                 return { title: field.place.label, sub: 'Ponto no mapa' };
+            case 'saved':
+                return { title: field.name, sub: `Rota salva · ${vehicleInfo(field.vehicle).name} · ${formatMeters(field.distanceM)}` };
             default:
-                return { title: 'Escolha abaixo', sub: 'Rastreador, endereço ou ponto no mapa' };
+                return { title: 'Para onde?', sub: 'Rastreador, endereço, ponto ou rota salva' };
         }
+    }
+
+    // ---------------- navegação ----------------
+
+    const reroute = useCallback(
+        async (from: LatLng): Promise<TracedRoute | null> => {
+            const start: DirectionsPoint = { latitude: from.latitude, longitude: from.longitude, label: 'Minha localização' };
+            const usedVehicle = result?.vehicle ?? vehicle;
+
+            if (savedDestination) {
+                const answer = await guideSavedRoute(savedDestination.imei, savedDestination.routeId, {
+                    from: start,
+                    vehicle: usedVehicle,
+                });
+
+                return answer.routes[0] ?? null;
+            }
+
+            if (!destinationPoint) return null;
+
+            const answer = await traceRoute({
+                origin: start,
+                destination: destinationPoint,
+                vehicle: usedVehicle,
+                avoidTolls: tolls,
+                alternatives: false,
+            });
+
+            return answer.routes[0] ?? null;
+        },
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [result, vehicle, savedDestination?.routeId, JSON.stringify(destinationPoint), tolls]
+    );
+
+    // ---------------- salvar ----------------
+
+    const trackersWithImei = trackers.filter(t => t.imei);
+
+    async function handleSave(name: string, tracker: Tracker) {
+        if (!chosen || !result) return;
+
+        await saveTracedRoute(tracker.imei!, {
+            directionsId: chosen.id,
+            name,
+            vehicle: result.vehicle,
+            startLabel: result.origin.label ?? describe(origin).title,
+            endLabel: result.destination.label ?? describe(destination).title,
+        });
+
+        setPicker(null);
+        Alert.alert('Rota salva', `"${name}" está em Para onde? › Rotas salvas.`);
     }
 
     // ---------------- estilos ----------------
 
-    const card = {
+    const floating = {
         backgroundColor: colors.surface,
-        borderRadius: 16,
-        borderWidth: 1,
-        borderColor: colors.border,
+        elevation: 5,
+        shadowColor: '#000',
+        shadowOpacity: 0.16,
+        shadowRadius: 8,
+        shadowOffset: { width: 0, height: 3 },
     };
 
-    function chip(on: boolean) {
-        return {
-            height: 34,
-            paddingHorizontal: 14,
-            borderRadius: 17,
-            borderWidth: 1,
-            borderColor: on ? colors.text : colors.border,
-            backgroundColor: on ? colors.text : colors.surface,
-            justifyContent: 'center' as const,
-            marginRight: 8,
-        };
-    }
+    const roundButton = {
+        ...floating,
+        width: 46,
+        height: 46,
+        borderRadius: 23,
+        alignItems: 'center' as const,
+        justifyContent: 'center' as const,
+    };
 
-    function renderSide(side: Side) {
-        const field = side === 'origin' ? origin : destination;
-        const info = describe(field);
-        const isActive = active === side;
-
-        return (
-            <TouchableOpacity
-                onPress={() => setActive(side)}
-                accessibilityLabel={`${side === 'origin' ? 'De' : 'Para'}: ${info.title}. Toque para trocar.`}
-                style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 12,
-                    paddingVertical: 6,
-                    paddingHorizontal: 8,
-                    borderRadius: 12,
-                    backgroundColor: isActive ? colors.surfaceAlt : 'transparent',
-                    borderWidth: 1,
-                    borderColor: isActive ? colors.primary : 'transparent',
-                }}
-            >
-                {side === 'origin' ? (
-                    <View style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: '#2F6FD6', borderWidth: 3, borderColor: '#D6E3F8' }} />
-                ) : (
-                    <MaterialCommunityIcons name="map-marker" size={20} color={colors.primary} />
-                )}
-                <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={{ fontSize: 11, fontWeight: '600', color: colors.textMuted }}>
-                        {side === 'origin' ? 'DE' : 'PARA'}
-                    </Text>
-                    <Text numberOfLines={1} style={{ fontSize: 15, fontWeight: '700', color: colors.text }}>
-                        {info.title}
-                    </Text>
-                    {info.sub && (
-                        <Text numberOfLines={2} style={{ fontSize: 12, color: colors.textMuted }}>{info.sub}</Text>
-                    )}
-                </View>
-            </TouchableOpacity>
-        );
-    }
-
-    // ---------------- desenho ----------------
+    // ---------------- estados sem mapa ----------------
 
     if (apiLoaded && !apiConfig) {
         return (
-            <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
-                <View style={{ padding: 16 }}>
-                    <ScreenHeader title="Rotas" />
-                    <ApiRequiredNotice feature="As rotas" />
-                </View>
-            </SafeAreaView>
+            <View style={{ flex: 1, backgroundColor: colors.background, padding: 16 }}>
+                <ApiRequiredNotice feature="As rotas" />
+            </View>
         );
     }
 
     if (status === 'loading' || !apiLoaded) {
         return (
-            <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
-                <View style={{ padding: 16 }}>
-                    <ScreenHeader title="Rotas" />
-                    <ActivityIndicator style={{ marginTop: 24 }} color={colors.primary} />
-                </View>
-            </SafeAreaView>
+            <View style={{ flex: 1, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center' }}>
+                <ActivityIndicator color={colors.primary} />
+            </View>
         );
     }
 
@@ -627,55 +675,273 @@ export default function RoutesScreen() {
                     : 'Falta a chave do OpenRouteService no servidor. O administrador configura em Servidor › Configuração, no painel web.';
 
         return (
-            <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
-                <View style={{ padding: 16 }}>
-                    <ScreenHeader title="Rotas" />
-                    <View style={[card, { alignItems: 'center', padding: 20, marginTop: 8 }]}>
-                        <MaterialCommunityIcons name="directions" size={36} color={colors.primary} />
-                        <Text style={{ fontSize: 16, fontWeight: '700', color: colors.text, marginTop: 8 }}>Rotas desligadas</Text>
-                        <Text style={{ fontSize: 13, color: colors.textMuted, textAlign: 'center', marginTop: 6 }}>{message}</Text>
-                        <TouchableOpacity
-                            onPress={() => {
-                                setStatus('loading');
-                                fetchRoutingStatus().then(setStatus).catch(() => setStatus('error'));
-                            }}
-                            style={{ marginTop: 14, paddingHorizontal: 18, height: 40, borderRadius: 10, backgroundColor: colors.primary, justifyContent: 'center' }}
-                        >
-                            <Text style={{ color: '#FFF', fontWeight: '700' }}>Tentar de novo</Text>
-                        </TouchableOpacity>
-                    </View>
+            <View style={{ flex: 1, backgroundColor: colors.background, padding: 16 }}>
+                <View
+                    style={{
+                        alignItems: 'center',
+                        padding: 20,
+                        marginTop: 8,
+                        backgroundColor: colors.surface,
+                        borderRadius: 16,
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                    }}
+                >
+                    <MaterialCommunityIcons name="directions" size={36} color={colors.primary} />
+                    <Text style={{ fontSize: 16, fontWeight: '700', color: colors.text, marginTop: 8 }}>Rotas desligadas</Text>
+                    <Text style={{ fontSize: 13, color: colors.textMuted, textAlign: 'center', marginTop: 6 }}>{message}</Text>
+                    <TouchableOpacity
+                        onPress={() => {
+                            setStatus('loading');
+                            fetchRoutingStatus().then(setStatus).catch(() => setStatus('error'));
+                        }}
+                        style={{ marginTop: 14, paddingHorizontal: 18, height: 40, borderRadius: 10, backgroundColor: colors.primary, justifyContent: 'center' }}
+                    >
+                        <Text style={{ color: '#FFF', fontWeight: '700' }}>Tentar de novo</Text>
+                    </TouchableOpacity>
                 </View>
-            </SafeAreaView>
+            </View>
         );
     }
 
-    const current = activeField();
-    const followsTracker = destination.kind === 'tracker' || origin.kind === 'tracker';
+    // ---------------- desenho ----------------
+
     const road = chosen ? mainRoad(chosen) : null;
-    const trackerName = routeTracker?.name ?? null;
-    const changed = chosenVehicle !== null && trackerDefault !== null && chosenVehicle !== trackerDefault;
+    const originInfo = describe(origin);
+    const destinationInfo = describe(destination);
+    const fromMe = origin.kind === 'mine';
+    const canStart = !!chosen && !tracing && fromMe && !!me;
+    const destinationTracker =
+        destination.kind === 'tracker' && routeTracker?.imei ? { imei: routeTracker.imei, name: routeTracker.name } : null;
+
+    function renderSide(side: Side) {
+        const info = side === 'origin' ? originInfo : destinationInfo;
+        const empty = side === 'destination' && destination.kind === 'empty';
+
+        return (
+            <TouchableOpacity
+                onPress={() => openWhere(side)}
+                accessibilityLabel={`${side === 'origin' ? 'De' : 'Para'}: ${info.title}. Toque para trocar.`}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, paddingHorizontal: 6 }}
+            >
+                <View style={{ width: 22, alignItems: 'center' }}>
+                    {side === 'origin' ? (
+                        <View style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: ME_BLUE, borderWidth: 3, borderColor: ME_BLUE_RING }} />
+                    ) : (
+                        <MaterialCommunityIcons name="map-marker" size={22} color={colors.primary} />
+                    )}
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={{ fontSize: 10, fontWeight: '800', letterSpacing: 0.6, color: colors.textMuted }}>
+                        {side === 'origin' ? 'DE' : 'PARA'}
+                    </Text>
+                    <Text
+                        numberOfLines={1}
+                        style={{ fontSize: 15, fontWeight: '700', color: empty ? colors.textMuted : colors.text }}
+                    >
+                        {info.title}
+                        {info.sub && side === 'destination' && destination.kind === 'tracker' ? (
+                            <Text style={{ fontWeight: '500', color: colors.textMuted }}>{` · ${info.sub}`}</Text>
+                        ) : null}
+                    </Text>
+                    {info.sub && !(side === 'destination' && destination.kind === 'tracker') && (
+                        <Text numberOfLines={1} style={{ fontSize: 12, color: colors.textMuted }}>{info.sub}</Text>
+                    )}
+                </View>
+            </TouchableOpacity>
+        );
+    }
+
+    function vehicleChip(id: RouteVehicle) {
+        const data = vehicleInfo(id);
+        const on = id === vehicle;
+        const isDefault = id === trackerDefault;
+
+        return (
+            <TouchableOpacity
+                key={id}
+                onPress={() => setChosenVehicle(trackerDefault && id === trackerDefault ? null : id)}
+                accessibilityLabel={`${data.name}${isDefault ? ' (padrão)' : ''}`}
+                accessibilityState={{ selected: on }}
+                style={{
+                    height: 38,
+                    paddingHorizontal: 12,
+                    borderRadius: 19,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 6,
+                    marginRight: 8,
+                    borderWidth: 1,
+                    borderColor: on ? strong : colors.border,
+                    backgroundColor: on ? strong : colors.surface,
+                }}
+            >
+                <MaterialCommunityIcons name={data.icon} size={18} color={on ? '#FFF' : colors.textMuted} />
+                <Text style={{ fontSize: 13, fontWeight: '700', color: on ? '#FFF' : colors.text }}>{data.name}</Text>
+                {isDefault && (
+                    <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: on ? '#FFF' : colors.primary }} />
+                )}
+            </TouchableOpacity>
+        );
+    }
 
     return (
-        <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
-            <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 32, gap: 12 }} keyboardShouldPersistTaps="handled">
-                <ScreenHeader title="Rotas" />
+        <View style={{ flex: 1, backgroundColor: colors.background }}>
+            {/* MAPA */}
+            <Map
+                style={{ flex: 1 }}
+                mapStyle={getMapStyleUrl(isDark)}
+                androidView="texture"
+                compass={false}
+            >
+                <Camera
+                    ref={cameraRef}
+                    initialViewState={{ center: pinB ?? pinA ?? BRASILIA, zoom: 13 }}
+                />
 
-                {/* DE / PARA */}
-                <View style={[card, { flexDirection: 'row', alignItems: 'center', padding: 8, gap: 8 }]}>
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                        {renderSide('origin')}
-                        <View style={{ marginLeft: 14, height: 10, borderLeftWidth: 2, borderStyle: 'dotted', borderLeftColor: colors.border }} />
-                        {renderSide('destination')}
-                    </View>
+                {alternatives.features.length > 0 && (
+                    <GeoJSONSource id="rotas-alternativas" data={alternatives}>
+                        <Layer
+                            id="rotas-alternativas-borda"
+                            type="line"
+                            layout={{ 'line-join': 'round', 'line-cap': 'round' }}
+                            paint={{ 'line-color': '#FFFFFF', 'line-width': 9 }}
+                        />
+                        <Layer
+                            id="rotas-alternativas-linha"
+                            type="line"
+                            layout={{ 'line-join': 'round', 'line-cap': 'round' }}
+                            paint={{ 'line-color': ALTERNATIVE_COLOR, 'line-width': 5 }}
+                        />
+                    </GeoJSONSource>
+                )}
+
+                {segments && (
+                    <GeoJSONSource id="rotas-escolhida" data={segments}>
+                        <Layer
+                            id="rotas-escolhida-borda"
+                            type="line"
+                            layout={{ 'line-join': 'round', 'line-cap': 'round' }}
+                            paint={{ 'line-color': shade(colors.primary, 0.45), 'line-width': 10 }}
+                        />
+                        <Layer
+                            id="rotas-escolhida-linha"
+                            type="line"
+                            filter={['!=', ['get', 'kind'], 'street']}
+                            layout={{ 'line-join': 'round', 'line-cap': 'round' }}
+                            paint={{ 'line-color': resultBicycle ? CYCLE_COLOR : colors.primary, 'line-width': 6 }}
+                        />
+                        <Layer
+                            id="rotas-escolhida-rua"
+                            type="line"
+                            filter={['==', ['get', 'kind'], 'street']}
+                            layout={{ 'line-join': 'round' }}
+                            paint={{ 'line-color': STREET_COLOR, 'line-width': 6, 'line-dasharray': [1.4, 1] }}
+                        />
+                    </GeoJSONSource>
+                )}
+
+                {/* Tempo de cada alternativa, no meio da linha (tocar escolhe). */}
+                {!tracing &&
+                    (result?.routes ?? []).map((option, index) =>
+                        index === chosenIndex || option.geometry.length < 2 ? null : (
+                            <Marker
+                                key={option.id}
+                                id={`rotas-alt-${index}`}
+                                lngLat={option.geometry[Math.floor(option.geometry.length / 2)]}
+                                onPress={() => setChosenIndex(index)}
+                            >
+                                <View
+                                    style={{
+                                        paddingHorizontal: 8,
+                                        paddingVertical: 3,
+                                        borderRadius: 10,
+                                        backgroundColor: colors.surface,
+                                        borderWidth: 1,
+                                        borderColor: ALTERNATIVE_COLOR,
+                                    }}
+                                >
+                                    <Text style={{ fontSize: 12, fontWeight: '800', color: colors.text }}>
+                                        {formatDuration(option.durationS)}
+                                    </Text>
+                                </View>
+                            </Marker>
+                        )
+                    )}
+
+                {meLngLat && !(fromMe && pinA && result) && (
+                    <Marker id="rotas-eu" lngLat={meLngLat}>
+                        <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: ME_BLUE, borderWidth: 3, borderColor: '#FFFFFF' }} />
+                    </Marker>
+                )}
+
+                {pinA && (
+                    <Marker id="rotas-pino-a" lngLat={pinA}>
+                        <View
+                            style={{
+                                width: 20,
+                                height: 20,
+                                borderRadius: 10,
+                                backgroundColor: fromMe ? ME_BLUE : colors.surface,
+                                borderWidth: fromMe ? 4 : 5,
+                                borderColor: fromMe ? '#FFFFFF' : ME_BLUE,
+                            }}
+                        />
+                    </Marker>
+                )}
+
+                {pinB && (
+                    <Marker id="rotas-pino-b" lngLat={pinB} anchor="bottom">
+                        <View style={{ alignItems: 'center' }}>
+                            <View
+                                style={{
+                                    paddingHorizontal: 8,
+                                    paddingVertical: 2,
+                                    borderRadius: 8,
+                                    backgroundColor: colors.surface,
+                                    marginBottom: 1,
+                                    maxWidth: 160,
+                                }}
+                            >
+                                <Text numberOfLines={1} style={{ fontSize: 11, fontWeight: '800', color: colors.text }}>
+                                    {destinationInfo.title}
+                                </Text>
+                            </View>
+                            <MaterialCommunityIcons name="map-marker" size={38} color={strong} />
+                        </View>
+                    </Marker>
+                )}
+            </Map>
+
+            {/* DE / PARA */}
+            <View
+                onLayout={event => setTopHeight(event.nativeEvent.layout.height)}
+                style={{
+                    ...floating,
+                    position: 'absolute',
+                    top: 10,
+                    left: 10,
+                    right: 10,
+                    borderRadius: 16,
+                    padding: 6,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                }}
+            >
+                <View style={{ flex: 1, minWidth: 0 }}>
+                    {renderSide('origin')}
+                    <View style={{ height: 1, backgroundColor: colors.border, marginLeft: 40, marginRight: 4 }} />
+                    {renderSide('destination')}
+                </View>
+                {destination.kind !== 'saved' && (
                     <TouchableOpacity
                         onPress={swap}
                         accessibilityLabel="Inverter origem e destino"
                         style={{
                             width: 40,
                             height: 40,
-                            borderRadius: 12,
-                            borderWidth: 1,
-                            borderColor: colors.border,
+                            borderRadius: 20,
+                            marginHorizontal: 4,
                             backgroundColor: colors.surfaceAlt,
                             alignItems: 'center',
                             justifyContent: 'center',
@@ -683,325 +949,307 @@ export default function RoutesScreen() {
                     >
                         <MaterialCommunityIcons name="swap-vertical" size={22} color={colors.primary} />
                     </TouchableOpacity>
-                </View>
+                )}
+            </View>
 
-                {/* O QUE VAI NO CAMPO ESCOLHIDO */}
-                <View>
-                    <Text style={{ fontSize: 12, color: colors.textMuted, marginBottom: 6 }}>
-                        Trocar {active === 'origin' ? 'a origem (DE)' : 'o destino (PARA)'}:
-                    </Text>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-                        {([
-                            ['mine', 'Minha localização'],
-                            ['tracker', 'Rastreador'],
-                            ['address', 'Endereço'],
-                            ['point', 'Ponto no mapa'],
-                        ] as const).map(([kind, label]) => {
-                            const on = current.kind === kind;
-
-                            return (
-                                <TouchableOpacity
-                                    key={kind}
-                                    onPress={() => chooseKind(kind)}
-                                    accessibilityState={{ selected: on }}
-                                    style={chip(on)}
-                                >
-                                    <Text style={{ fontSize: 13, fontWeight: '700', color: on ? colors.surface : colors.textMuted }}>
-                                        {label}
-                                    </Text>
-                                </TouchableOpacity>
-                            );
-                        })}
-                    </ScrollView>
-                </View>
-
-                {/* MAPA */}
-                <View style={{ height: 220, borderRadius: 16, overflow: 'hidden', borderWidth: 1, borderColor: colors.border }}>
-                    <Map
-                        style={{ flex: 1 }}
-                        mapStyle={getMapStyleUrl(isDark)}
-                        androidView="texture"
-                        compass={false}
-                    >
-                        <Camera
-                            ref={cameraRef}
-                            initialViewState={{
-                                center: pinB ?? pinA ?? [-47.8825, -15.7942],
-                                zoom: 13,
-                            }}
-                        />
-
-                        {alternatives.features.length > 0 && (
-                            <GeoJSONSource id="rotas-alternativas" data={alternatives}>
-                                <Layer
-                                    id="rotas-alternativas-borda"
-                                    type="line"
-                                    layout={{ 'line-join': 'round', 'line-cap': 'round' }}
-                                    paint={{ 'line-color': '#FFFFFF', 'line-width': 8 }}
-                                />
-                                <Layer
-                                    id="rotas-alternativas-linha"
-                                    type="line"
-                                    layout={{ 'line-join': 'round', 'line-cap': 'round' }}
-                                    paint={{ 'line-color': ALTERNATIVE_COLOR, 'line-width': 4 }}
-                                />
-                            </GeoJSONSource>
-                        )}
-
-                        {segments && (
-                            <GeoJSONSource id="rotas-escolhida" data={segments}>
-                                <Layer
-                                    id="rotas-escolhida-borda"
-                                    type="line"
-                                    layout={{ 'line-join': 'round', 'line-cap': 'round' }}
-                                    paint={{ 'line-color': '#FFFFFF', 'line-width': 9 }}
-                                />
-                                <Layer
-                                    id="rotas-escolhida-linha"
-                                    type="line"
-                                    filter={['!=', ['get', 'kind'], 'street']}
-                                    layout={{ 'line-join': 'round', 'line-cap': 'round' }}
-                                    paint={{ 'line-color': resultBicycle ? CYCLE_COLOR : colors.primary, 'line-width': 5 }}
-                                />
-                                <Layer
-                                    id="rotas-escolhida-rua"
-                                    type="line"
-                                    filter={['==', ['get', 'kind'], 'street']}
-                                    layout={{ 'line-join': 'round' }}
-                                    paint={{ 'line-color': STREET_COLOR, 'line-width': 5, 'line-dasharray': [1.4, 1] }}
-                                />
-                            </GeoJSONSource>
-                        )}
-
-                        {pinA && (
-                            <Marker id="rotas-pino-a" lngLat={pinA}>
-                                <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: '#2F6FD6', borderWidth: 3, borderColor: '#FFFFFF' }} />
-                            </Marker>
-                        )}
-
-                        {pinB && (
-                            <Marker id="rotas-pino-b" lngLat={pinB}>
-                                <MaterialCommunityIcons name="map-marker" size={34} color={colors.primary} />
-                            </Marker>
-                        )}
-                    </Map>
-
-                    {followsTracker && (
-                        <View
-                            pointerEvents="none"
-                            style={{
-                                position: 'absolute',
-                                left: 10,
-                                top: 10,
-                                flexDirection: 'row',
-                                alignItems: 'center',
-                                gap: 6,
-                                paddingHorizontal: 10,
-                                paddingVertical: 6,
-                                borderRadius: 12,
-                                backgroundColor: colors.surface,
-                            }}
-                        >
-                            <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: CYCLE_COLOR }} />
-                            <Text style={{ fontSize: 12, fontWeight: '600', color: colors.text }}>
-                                {destination.kind === 'tracker' ? 'Destino acompanha o rastreador' : 'Origem acompanha o rastreador'}
-                            </Text>
-                        </View>
-                    )}
-                </View>
-
-                {/* RESUMO */}
-                <View style={[card, { padding: 14, gap: 10 }]}>
-                    {tracing ? (
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 }}>
-                            <ActivityIndicator color={colors.primary} />
-                            <Text style={{ color: colors.textMuted }}>Traçando a rota…</Text>
-                        </View>
-                    ) : traceError ? (
-                        <Text style={{ color: '#C0392B', fontSize: 14 }}>{traceError}</Text>
-                    ) : !chosen ? (
-                        <Text style={{ color: colors.textMuted, fontSize: 14 }}>
-                            {!originPoint
-                                ? 'Escolha de onde sair (DE).'
-                                : 'Escolha para onde ir (PARA).'}
-                        </Text>
+            {/* BOTÕES DA DIREITA */}
+            <View style={{ position: 'absolute', right: 12, bottom: sheetHeight + 14, gap: 10 }}>
+                {(chosen || (pinA && pinB)) && (
+                    <TouchableOpacity onPress={fitAll} accessibilityLabel="Ver a rota inteira" style={roundButton}>
+                        <MaterialCommunityIcons name="map-search-outline" size={22} color={colors.text} />
+                    </TouchableOpacity>
+                )}
+                <TouchableOpacity onPress={centerOnMe} accessibilityLabel="Centralizar em mim" style={roundButton}>
+                    {myPosition.state === 'loading' ? (
+                        <ActivityIndicator color={ME_BLUE} />
                     ) : (
+                        <MaterialCommunityIcons name="crosshairs-gps" size={22} color={ME_BLUE} />
+                    )}
+                </TouchableOpacity>
+            </View>
+
+            {/* PAINEL DE BAIXO */}
+            <View
+                onLayout={event => setSheetHeight(event.nativeEvent.layout.height)}
+                style={{
+                    ...floating,
+                    position: 'absolute',
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    borderTopLeftRadius: 22,
+                    borderTopRightRadius: 22,
+                    paddingHorizontal: 16,
+                    paddingBottom: 12,
+                    elevation: 12,
+                }}
+            >
+                <TouchableOpacity
+                    onPress={() => setSheetOpen(open => !open)}
+                    accessibilityLabel={sheetOpen ? 'Recolher o painel' : 'Abrir o painel'}
+                    style={{ alignItems: 'center', paddingTop: 8, paddingBottom: 8 }}
+                >
+                    <View style={{ width: 42, height: 5, borderRadius: 3, backgroundColor: colors.border }} />
+                </TouchableOpacity>
+
+                {destination.kind === 'empty' ? (
+                    <View style={{ gap: 10, paddingBottom: 4 }}>
+                        <Text style={{ fontSize: 14, color: colors.textMuted }}>
+                            Escolha um rastreador, endereço, ponto no mapa ou rota salva.
+                        </Text>
+                        <TouchableOpacity
+                            onPress={() => openWhere('destination')}
+                            style={{ height: 52, borderRadius: 14, backgroundColor: strong, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+                        >
+                            <MaterialCommunityIcons name="magnify" size={22} color="#FFF" />
+                            <Text style={{ color: '#FFF', fontWeight: '800', fontSize: 16 }}>Para onde?</Text>
+                        </TouchableOpacity>
+                    </View>
+                ) : fromMe && myPosition.state === 'error' ? (
+                    <View style={{ gap: 10, paddingBottom: 4 }}>
+                        <Text style={{ fontSize: 14, color: colors.text }}>{myPosition.message}</Text>
+                        <View style={{ flexDirection: 'row', gap: 10 }}>
+                            <TouchableOpacity
+                                onPress={() => void locateMe()}
+                                style={{ flex: 1, height: 46, borderRadius: 12, backgroundColor: strong, alignItems: 'center', justifyContent: 'center' }}
+                            >
+                                <Text style={{ color: '#FFF', fontWeight: '800' }}>Tentar de novo</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                onPress={() => openWhere('origin')}
+                                style={{ flex: 1, height: 46, borderRadius: 12, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' }}
+                            >
+                                <Text style={{ color: colors.text, fontWeight: '700' }}>Outro ponto de saída</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                ) : tracing || (!chosen && !traceError) ? (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 14 }}>
+                        <ActivityIndicator color={colors.primary} />
+                        <Text style={{ color: colors.textMuted, fontSize: 15 }}>
+                            {fromMe && !me ? 'Lendo o GPS do celular…' : 'Traçando a rota…'}
+                        </Text>
+                    </View>
+                ) : traceError || !chosen ? (
+                    <View style={{ gap: 10, paddingBottom: 4 }}>
+                        <Text style={{ color: '#C62828', fontSize: 14 }}>{traceError ?? 'Não foi possível traçar a rota.'}</Text>
+                        <TouchableOpacity
+                            onPress={() => setRefresh(n => n + 1)}
+                            style={{ height: 46, borderRadius: 12, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' }}
+                        >
+                            <Text style={{ color: colors.text, fontWeight: '700' }}>Tentar de novo</Text>
+                        </TouchableOpacity>
+                    </View>
+                ) : (
+                    <View style={{ gap: 12 }}>
+                        {/* Resumo */}
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                             <View style={{ flex: 1, minWidth: 0 }}>
-                                <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
-                                    <Text style={{ fontSize: 26, fontWeight: '800', color: colors.primary }}>
+                                <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 10 }}>
+                                    <Text style={{ fontSize: 28, fontWeight: '800', color: strong }}>
                                         {formatDuration(chosen.durationS)}
                                     </Text>
-                                    <Text style={{ fontSize: 15, fontWeight: '700', color: colors.text }}>
+                                    <Text style={{ fontSize: 16, fontWeight: '700', color: colors.text }}>
                                         {formatMeters(chosen.distanceM)}
                                     </Text>
                                 </View>
-                                <Text style={{ fontSize: 12, color: colors.textMuted }}>
-                                    Chegada às {arrivalTime(chosen.durationS)}
-                                    {road ? ` · pela ${road}` : ''} · sem contar trânsito
+                                <Text numberOfLines={1} style={{ fontSize: 13, color: colors.textMuted }}>
+                                    Chega às {arrivalTime(chosen.durationS)}
+                                    {road ? ` · via ${road}` : ''}
                                 </Text>
                             </View>
                             <TouchableOpacity
-                                onPress={() => setRefresh(n => n + 1)}
-                                accessibilityLabel="Traçar de novo com as posições atuais"
-                                style={{ padding: 6 }}
+                                onPress={() => setPicker('steps')}
+                                accessibilityLabel={`Passos da rota (${chosen.steps.length})`}
+                                style={{
+                                    height: 36,
+                                    paddingHorizontal: 12,
+                                    borderRadius: 18,
+                                    backgroundColor: colors.surfaceAlt,
+                                    flexDirection: 'row',
+                                    alignItems: 'center',
+                                    gap: 6,
+                                }}
                             >
-                                <MaterialCommunityIcons name="refresh" size={22} color={colors.textMuted} />
+                                <MaterialCommunityIcons name="format-list-numbered" size={18} color={colors.primary} />
+                                <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>Passos</Text>
                             </TouchableOpacity>
                         </View>
-                    )}
 
-                    {/* Veículo (sempre visível: muda antes de traçar também) */}
-                    <TouchableOpacity
-                        onPress={() => setPicker('vehicle')}
-                        accessibilityLabel={`Tipo de veículo: ${vehicleData.name}. Toque para trocar.`}
-                        style={{
-                            flexDirection: 'row',
-                            alignItems: 'center',
-                            gap: 8,
-                            height: 40,
-                            paddingHorizontal: 12,
-                            borderRadius: 10,
-                            borderWidth: 1,
-                            borderColor: colors.border,
-                        }}
-                    >
-                        <MaterialCommunityIcons name={vehicleData.icon} size={18} color={colors.primary} />
-                        <Text style={{ flex: 1, fontSize: 14, fontWeight: '700', color: colors.text }}>{vehicleData.name}</Text>
-                        {chosenVehicle === null && trackerDefault && (
-                            <Text style={{ fontSize: 12, color: colors.textMuted }}>padrão de {trackerName}</Text>
-                        )}
-                        <MaterialCommunityIcons name="chevron-down" size={18} color={colors.textMuted} />
-                    </TouchableOpacity>
-
-                    {chosen && resultBicycle && chosen.cycleway && (
-                        <View style={{ gap: 6, paddingTop: 8, borderTopWidth: 1, borderTopColor: colors.border }}>
-                            <View style={{ flexDirection: 'row', height: 8, borderRadius: 4, overflow: 'hidden', backgroundColor: STREET_COLOR }}>
-                                <View style={{ flex: chosen.cycleway.percent, backgroundColor: CYCLE_COLOR }} />
-                                <View style={{ flex: Math.max(0, 100 - chosen.cycleway.percent) }} />
-                            </View>
-                            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                                <Text style={{ fontSize: 12, color: colors.textMuted }}>
-                                    <Text style={{ fontWeight: '700', color: CYCLE_COLOR }}>{chosen.cycleway.percent}% em ciclovia</Text>
-                                    {' · '}{formatMeters(chosen.cycleway.distanceM)}
-                                </Text>
-                                <Text style={{ fontSize: 12, color: colors.textMuted }}>
-                                    <Text style={{ fontWeight: '700', color: '#B86A0C' }}>Rua</Text>
-                                    {' · '}{formatMeters(Math.max(0, chosen.distanceM - chosen.cycleway.distanceM))}
-                                </Text>
-                            </View>
-                        </View>
-                    )}
-
-                    {changed && (
-                        <View style={{ flexDirection: 'row', alignItems: 'center', paddingTop: 8, borderTopWidth: 1, borderTopColor: colors.border }}>
-                            <Text style={{ flex: 1, fontSize: 12, color: colors.textMuted }}>
-                                Só nesta rota · padrão do rastreador: {vehicleInfo(trackerDefault).name}
-                            </Text>
-                            <TouchableOpacity onPress={() => setChosenVehicle(null)}>
-                                <Text style={{ fontSize: 12, fontWeight: '700', color: colors.primary }}>Voltar ao padrão</Text>
-                            </TouchableOpacity>
-                        </View>
-                    )}
-
-                    {vehicleData.motorized && (
-                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                            <Text style={{ fontSize: 14, color: colors.text }}>Evitar pedágio</Text>
-                            <Switch value={avoidTolls} onValueChange={setAvoidTolls} />
-                        </View>
-                    )}
-
-                    {/* Outra opção (a mais rápida vem primeiro) */}
-                    {result && result.routes.length > 1 && !tracing && (
-                        <View style={{ paddingTop: 8, borderTopWidth: 1, borderTopColor: colors.border, gap: 6 }}>
-                            {result.routes.map((option, index) =>
-                                index === chosenIndex ? null : (
-                                    <TouchableOpacity
-                                        key={option.id}
-                                        onPress={() => setChosenIndex(index)}
-                                        style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}
-                                    >
-                                        <View style={{ width: 18, height: 4, borderRadius: 2, backgroundColor: ALTERNATIVE_COLOR }} />
-                                        <Text style={{ flex: 1, fontSize: 13, color: colors.text }}>
-                                            {index === 0 ? 'Mais rápida' : 'Outra opção'}: {formatDuration(option.durationS)} · {formatMeters(option.distanceM)}
+                        {sheetOpen && (
+                            <>
+                                {/* Ciclovia na bicicleta */}
+                                {resultBicycle && chosen.cycleway && (
+                                    <View style={{ gap: 4 }}>
+                                        <View style={{ flexDirection: 'row', height: 8, borderRadius: 4, overflow: 'hidden', backgroundColor: STREET_COLOR }}>
+                                            <View style={{ flex: chosen.cycleway.percent, backgroundColor: CYCLE_COLOR }} />
+                                            <View style={{ flex: Math.max(0, 100 - chosen.cycleway.percent) }} />
+                                        </View>
+                                        <Text style={{ fontSize: 12, color: colors.textMuted }}>
+                                            <Text style={{ fontWeight: '700', color: CYCLE_COLOR }}>{chosen.cycleway.percent}% em ciclovia</Text>
+                                            {' · '}rua {formatMeters(Math.max(0, chosen.distanceM - chosen.cycleway.distanceM))}
                                         </Text>
-                                        <Text style={{ fontSize: 13, fontWeight: '700', color: colors.primary }}>Usar</Text>
-                                    </TouchableOpacity>
-                                )
+                                    </View>
+                                )}
+
+                                {guideInfo?.approachM ? (
+                                    <Text style={{ fontSize: 12, color: colors.textMuted }}>
+                                        O começo leva até o início da rota salva ({formatMeters(guideInfo.approachM)}).
+                                    </Text>
+                                ) : null}
+
+                                {/* Opções de rota */}
+                                {result && result.routes.length > 1 && (
+                                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                                        {result.routes.map((option, index) => {
+                                            const on = index === chosenIndex;
+                                            const diff = Math.round((option.durationS - result.routes[0].durationS) / 60);
+
+                                            return (
+                                                <TouchableOpacity
+                                                    key={option.id}
+                                                    onPress={() => setChosenIndex(index)}
+                                                    accessibilityState={{ selected: on }}
+                                                    style={{
+                                                        flex: 1,
+                                                        padding: 10,
+                                                        borderRadius: 12,
+                                                        borderWidth: on ? 2 : 1,
+                                                        borderColor: on ? colors.primary : colors.border,
+                                                        backgroundColor: on ? soft(colors.primary, 0.1) : colors.surface,
+                                                    }}
+                                                >
+                                                    <Text style={{ fontSize: 11, fontWeight: '800', color: on ? strong : colors.textMuted }}>
+                                                        {optionLabel(result.routes, index).toUpperCase()}
+                                                    </Text>
+                                                    <Text style={{ fontSize: 16, fontWeight: '800', color: colors.text }}>
+                                                        {formatDuration(option.durationS)}
+                                                    </Text>
+                                                    <Text style={{ fontSize: 12, color: colors.textMuted }}>
+                                                        {formatMeters(option.distanceM)}
+                                                        {index > 0 && diff > 0 ? ` · +${diff} min` : ''}
+                                                    </Text>
+                                                </TouchableOpacity>
+                                            );
+                                        })}
+                                    </View>
+                                )}
+
+                                {/* Veículo e pedágio */}
+                                <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+                                    {VEHICLES.map(v => vehicleChip(v.id))}
+                                    {vehicleData.motorized && !savedDestination && (
+                                        <TouchableOpacity
+                                            onPress={() => setAvoidTolls(value => !value)}
+                                            accessibilityState={{ selected: avoidTolls }}
+                                            style={{
+                                                height: 38,
+                                                paddingHorizontal: 12,
+                                                borderRadius: 19,
+                                                flexDirection: 'row',
+                                                alignItems: 'center',
+                                                gap: 6,
+                                                borderWidth: 1,
+                                                borderColor: avoidTolls ? strong : colors.border,
+                                                backgroundColor: avoidTolls ? soft(colors.primary, 0.14) : colors.surface,
+                                            }}
+                                        >
+                                            <MaterialCommunityIcons
+                                                name={avoidTolls ? 'checkbox-marked' : 'checkbox-blank-outline'}
+                                                size={18}
+                                                color={avoidTolls ? strong : colors.textMuted}
+                                            />
+                                            <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>Sem pedágio</Text>
+                                        </TouchableOpacity>
+                                    )}
+                                </ScrollView>
+                                {trackerDefault && (
+                                    <Text style={{ fontSize: 11, color: colors.textMuted, marginTop: -6 }}>
+                                        ● padrão {savedDestination ? 'da rota salva' : `de ${routeTracker?.name ?? 'rastreador'}`}
+                                        {chosenVehicle && chosenVehicle !== trackerDefault ? ' · a troca vale só para esta rota' : ''}
+                                    </Text>
+                                )}
+                            </>
+                        )}
+
+                        {!fromMe && (
+                            <TouchableOpacity onPress={() => setOrigin({ kind: 'mine' })}>
+                                <Text style={{ fontSize: 12, color: colors.textMuted }}>
+                                    A navegação segue o GPS do celular.{' '}
+                                    <Text style={{ color: strong, fontWeight: '800' }}>Sair da minha localização</Text>
+                                </Text>
+                            </TouchableOpacity>
+                        )}
+
+                        {/* Iniciar e salvar */}
+                        <View style={{ flexDirection: 'row', gap: 10 }}>
+                            <TouchableOpacity
+                                onPress={() => setNavigating(true)}
+                                disabled={!canStart}
+                                accessibilityLabel="Iniciar rota"
+                                style={{
+                                    flex: 1,
+                                    height: 54,
+                                    borderRadius: 16,
+                                    backgroundColor: canStart ? strong : colors.border,
+                                    flexDirection: 'row',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: 10,
+                                }}
+                            >
+                                <MaterialCommunityIcons name="navigation-variant" size={22} color="#FFF" />
+                                <Text style={{ color: '#FFF', fontWeight: '800', fontSize: 17 }}>Iniciar rota</Text>
+                            </TouchableOpacity>
+                            {!savedDestination && (
+                                <TouchableOpacity
+                                    onPress={() => setPicker('save')}
+                                    accessibilityLabel="Salvar rota"
+                                    style={{
+                                        width: 54,
+                                        height: 54,
+                                        borderRadius: 16,
+                                        borderWidth: 1,
+                                        borderColor: colors.border,
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                    }}
+                                >
+                                    <MaterialCommunityIcons name="bookmark-outline" size={24} color={colors.text} />
+                                    <Text style={{ fontSize: 10, fontWeight: '700', color: colors.textMuted }}>Salvar</Text>
+                                </TouchableOpacity>
                             )}
                         </View>
-                    )}
-                </View>
 
-                {chosen && (
-                    <TouchableOpacity
-                        onPress={() => setPicker('steps')}
-                        style={{
-                            height: 50,
-                            borderRadius: 14,
-                            borderWidth: 1,
-                            borderColor: colors.border,
-                            backgroundColor: colors.surface,
-                            flexDirection: 'row',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: 8,
-                        }}
-                    >
-                        <MaterialCommunityIcons name="format-list-numbered" size={20} color={colors.primary} />
-                        <Text style={{ fontSize: 15, fontWeight: '700', color: colors.text }}>Passos ({chosen.steps.length})</Text>
-                    </TouchableOpacity>
+                        {sheetOpen && (
+                            <Text style={{ fontSize: 10, color: colors.textMuted, textAlign: 'center' }}>
+                                Rotas por OpenRouteService · sem trânsito em tempo real
+                            </Text>
+                        )}
+                    </View>
                 )}
+            </View>
 
-                <Text style={{ fontSize: 11, color: colors.textMuted, textAlign: 'center' }}>
-                    Rotas por OpenRouteService · sem trânsito em tempo real
-                </Text>
-            </ScrollView>
-
-            <AddressSearchModal
-                visible={picker === 'address'}
-                title={active === 'origin' ? 'De onde sair' : 'Para onde ir'}
-                near={picker === 'address' ? nearPoint() : null}
+            {/* JANELAS */}
+            <DestinationModal
+                visible={picker === 'where'}
+                side={pickSide}
+                me={me}
+                trackers={trackers}
+                current={pickSide === 'origin' ? origin : destination}
                 onClose={() => setPicker(null)}
-                onPick={place => {
-                    setField(active, { kind: 'address', place });
-                    setPicker(null);
-                }}
+                onPick={pick}
+                onMarkOnMap={() => setPicker('point')}
             />
 
             <MapPointModal
                 visible={picker === 'point'}
-                title={active === 'origin' ? 'Ponto de saída' : 'Ponto de chegada'}
-                center={picker === 'point' ? nearPoint() : null}
+                title={pickSide === 'origin' ? 'Ponto de saída' : 'Ponto de chegada'}
+                center={picker === 'point' ? me ?? fieldPosition(destination) ?? fieldPosition(origin) : null}
                 onClose={() => setPicker(null)}
                 onPick={place => {
-                    setField(active, { kind: 'point', place });
-                    setPicker(null);
-                }}
-            />
-
-            <TrackerPickerModal
-                visible={picker === 'tracker'}
-                title={active === 'origin' ? 'Sair do rastreador' : 'Ir até o rastreador'}
-                trackers={trackers}
-                selectedId={current.kind === 'tracker' ? current.trackerId : null}
-                onClose={() => setPicker(null)}
-                onPick={tracker => {
-                    setField(active, { kind: 'tracker', trackerId: tracker.id });
-                    setChosenVehicle(null);
-                    setPicker(null);
-                }}
-            />
-
-            <VehicleSheet
-                visible={picker === 'vehicle'}
-                current={vehicle}
-                trackerDefault={trackerDefault}
-                trackerName={trackerName}
-                onClose={() => setPicker(null)}
-                onPick={value => {
-                    setChosenVehicle(trackerDefault && value === trackerDefault ? null : value);
-                    setPicker(null);
+                    void addRecentPlace(place);
+                    pick({ kind: 'point', place });
                 }}
             />
 
@@ -1010,6 +1258,29 @@ export default function RoutesScreen() {
                 steps={chosen?.steps ?? []}
                 onClose={() => setPicker(null)}
             />
-        </SafeAreaView>
+
+            <SaveRouteModal
+                visible={picker === 'save'}
+                defaultName={`${originInfo.title} → ${destinationInfo.title}`}
+                trackers={trackersWithImei}
+                defaultTrackerId={routeTracker?.id ?? (selectedTracker?.imei ? selectedTracker.id : null)}
+                onClose={() => setPicker(null)}
+                onSave={handleSave}
+            />
+
+            {navigating && chosen && result && (
+                <NavigationModal
+                    initialRoute={chosen}
+                    vehicle={result.vehicle}
+                    destinationLabel={destinationInfo.title}
+                    destinationTracker={destinationTracker}
+                    onReroute={reroute}
+                    onClose={() => {
+                        setNavigating(false);
+                        setRefresh(n => n + 1);
+                    }}
+                />
+            )}
+        </View>
     );
 }

@@ -8,6 +8,7 @@ import { useNavigation } from '@react-navigation/native';
 import { styles } from './styles';
 import HomeScreen from '../../screens/Home';
 import MapScreen from '../../screens/Map';
+import RoutesScreen from '../../screens/Routes';
 import SmsScreen from '../../screens/SMS';
 import History from '../../screens/History';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -85,6 +86,20 @@ export default function BottomTabs() {
                             swipeEnabled: false,
                             tabBarIcon: ({ color, focused }) => (
                                 <MaterialIcons name="map" color={color} size={focused ? 24 : 22} />
+                            ),
+                        }}
+                    />
+
+                    <Tab.Screen
+                        name="RoutesScreen"
+                        component={RoutesScreen}
+                        options={{
+                            title: 'Rotas',
+                            // Mapa na tela inteira: arrastar mexe no mapa, não troca de aba.
+                            swipeEnabled: false,
+                            lazy: true,
+                            tabBarIcon: ({ color, focused }) => (
+                                <MaterialIcons name="alt-route" color={color} size={focused ? 24 : 22} />
                             ),
                         }}
                     />

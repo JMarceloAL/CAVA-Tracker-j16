@@ -3,8 +3,8 @@
 // Mapa de rotas do app, para o TypeScript conferir cada navigate():
 //
 //   Stack (raiz)       Login | Home
-//   └─ Drawer (Home)   Início | Rotas | Alertas e cercas | Relatórios | Configurações | Info | Sair
-//      └─ Abas (Início) HomeScreen | MapScreen | SmsScreen | HistoryScreen
+//   └─ Drawer (Home)   Início | Alertas e cercas | Relatórios | Configurações | Info | Sair
+//      └─ Abas (Início) HomeScreen | MapScreen | RoutesScreen | SmsScreen | HistoryScreen
 //
 // Uma tela só navega para rotas do próprio navegador ou dos
 // navegadores acima dela. Para entrar numa aba a partir do Drawer
@@ -35,14 +35,14 @@ export type MapScreenParams = {
 export type TabParamList = {
     HomeScreen: { editTrackerId?: string } | undefined;
     MapScreen: MapScreenParams | undefined;
+    /** Rota até o rastreador (atalho do Mapa); nonce reabre com o mesmo rastreador. */
+    RoutesScreen: { destinationTrackerId?: string; nonce?: number } | undefined;
     SmsScreen: undefined;
     HistoryScreen: undefined;
 };
 
 export type DrawerParamList = {
     'Início': NavigatorScreenParams<TabParamList> | undefined;
-    /** Rota até o rastreador (atalho do Mapa); nonce reabre com o mesmo rastreador. */
-    Rotas: { destinationTrackerId?: string; nonce?: number } | undefined;
     'Alertas e cercas': undefined;
     'Relatórios': undefined;
     /** section: 'api' abre direto o formulário do servidor. */
